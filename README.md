@@ -319,6 +319,13 @@ controllare) e le canzoni senza accordi riconosciuti.
     elencati in `videos.json` (`"Beatles - Help": "https://youtu.be/…"`).
     YouTube non permette di incorporare i risultati di una ricerca, quindi il
     video giusto va indicato una volta.
+  - La striscia dei diagrammi resta **sempre in vista** in alto mentre si
+    scorre la canzone (più compatta, su una riga).
+  - **Canzone precedente / successiva**: pulsanti in fondo alla pagina, oppure
+    uno **swipe** a sinistra (successiva) o a destra (precedente); su PC i
+    tasti `N` e `P`. L'ordine è quello dell'elenco da cui si è partiti (filtri,
+    ordinamento e ricerca compresi), o della playlist. Lo swipe non scatta se il
+    testo si sta scorrendo di lato.
   - ▶ scorrimento automatico, con la velocità sul cursore accanto.
   - Lo schermo resta acceso mentre leggi (Wake Lock, dove il browser lo
     supporta).

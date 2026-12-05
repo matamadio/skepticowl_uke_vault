@@ -430,7 +430,16 @@ dialog h3 { font-size: 15px; margin: 16px 0 4px; }
   background: var(--paper);
   border-bottom: 1px solid var(--line);
   -webkit-overflow-scrolling: touch;
+  /* resta in vista sotto la barra in alto mentre si scorre la canzone */
+  position: -webkit-sticky;
+  position: sticky;
+  top: var(--vbar-h, 0px);
+  z-index: 4;
 }
+/* scorrendo: diagrammi più piccoli e una sola riga */
+.chordstrip.stuck { padding: 4px 8px 2px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; box-shadow: 0 2px 6px rgb(0 0 0 / .12); }
+.chordstrip.stuck svg.chord { width: 46px; height: 63px; }
+.chordstrip.stuck .chordinst { display: none; }
 @media (min-width: 760px) {
   .chordstrip { flex-wrap: wrap; justify-content: center; overflow-x: visible; }
 }
@@ -693,3 +702,33 @@ dialog.compat[open] { display: block; }
 /* nel visualizzatore di un PDF restano solo lo scorrimento automatico e il resto della testata */
 #viewer.ispdf .tools .seg:not([aria-label="Scorrimento automatico"]), #viewer.ispdf #chordStrip, #viewer.ispdf .scroller { display: none; }
 #viewer.ispdf .pdfbox { padding: 10px 8px; }
+
+/* ---------- Canzone precedente / successiva ---------- */
+.songnav {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.songnav > span { flex: 1; }
+.songnavbtn {
+  flex: 1;
+  max-width: 48%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  text-align: left;
+  min-width: 0;
+}
+.songnavbtn.next { align-items: flex-end; text-align: right; margin-left: auto; }
+.songnavbtn small { color: var(--accent); font-size: 12px; font-weight: 650; }
+.songnavbtn span { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.songnavbtn em { font-style: normal; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+@media (min-width: 760px) { .songnav { max-width: 900px; margin: 0 auto; } }
+/* piccolo cenno di direzione durante lo swipe */
+#viewer.swipe-next .scroller, #viewer.swipe-next .pdfbox { transform: translateX(-24px); opacity: .6; transition: transform .2s, opacity .2s; }
+#viewer.swipe-prev .scroller, #viewer.swipe-prev .pdfbox { transform: translateX(24px); opacity: .6; transition: transform .2s, opacity .2s; }
