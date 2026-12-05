@@ -213,6 +213,10 @@
     els.list.innerHTML = items.length ? html.join('') + (q ? ugLink(q, false) : '') :
       '<p class="empty">' + (songs.length ? 'Nessuna canzone trovata.' : 'Nessuna canzone: lancia tools/build.py.') + '</p>' +
       (q ? ugLink(q, true) : '');
+    // ordine dell'elenco così come lo si vede: serve a ◀ ▶ e allo swipe nella canzone
+    navOrder = Array.prototype.map.call(els.list.querySelectorAll('a[data-open]'), function (a) {
+      return a.getAttribute('data-open');
+    });
     var total = visibleSongs().length;
     els.count.textContent = items.length === total ?
       total + ' canzoni' : items.length + ' di ' + total + ' canzoni';
@@ -657,6 +661,100 @@
     setSetting('plPos_' + p.id, i);
     location.replace('#/song/' + p.songs[i] + '?pl=' + p.id);
   }
+  // ---------- Canzone precedente / successiva (pulsanti in fondo e swipe) ----------
+  // Dentro una playlist segue la playlist; altrimenti l'elenco così come era
+  // mostrato (filtri, ordinamento, ricerca), o in mancanza l'elenco per artista.
+  var navOrder = [];
+  function defaultOrder() {
+    return visibleSongs().slice().sort(function (a, b) {
+      var ea = !a.artist, eb = !b.artist;
+      if (ea !== eb) return ea ? 1 : -1;
+      return collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title);
+    }).map(function (s) { return s.id; });
+  }
+  function neighbours(id) {
+    var p = viewerPl && findPl(viewerPl);
+    if (p) {
+      var i = plIndex(p, id);
+      return { prev: i > 0 ? p.songs[i - 1] : null, next: i >= 0 && i < p.songs.length - 1 ? p.songs[i + 1] : null };
+    }
+    var order = navOrder.indexOf(id) !== -1 ? navOrder : defaultOrder(), j = order.indexOf(id);
+    return { prev: j > 0 ? order[j - 1] : null, next: j >= 0 && j < order.length - 1 ? order[j + 1] : null };
+  }
+  function stepSong(d) {
+    if (!current) return;
+    if (viewerPl && findPl(viewerPl)) { stepPl(d); return; }
+    var n = neighbours(current.id), id = d < 0 ? n.prev : n.next;
+    if (id) location.replace('#/song/' + id); // sostituisce: "indietro" torna all'elenco
+  }
+  function renderSongNav(s) {
+    var nav = $('songNav'), n = neighbours(s.id);
+    function link(id, d) {
+      var t = byId[id];
+      if (!t) return '<span></span>';
+      return '<button type="button" class="songnavbtn ' + (d < 0 ? 'prev' : 'next') + '" data-step="' + d + '">' +
+        '<small>' + (d < 0 ? '&#9664; Precedente' : 'Successiva &#9654;') + '</small>' +
+        '<span>' + escapeHtml(t.title) + '</span>' + (t.artist ? '<em>' + escapeHtml(t.artist) + '</em>' : '') + '</button>';
+    }
+    nav.innerHTML = link(n.prev, -1) + link(n.next, 1);
+    nav.hidden = !n.prev && !n.next;
+  }
+  $('songNav').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-step]');
+    if (b) stepSong(Number(b.getAttribute('data-step')));
+  });
+
+  // Tasti laterali del mouse (di solito "indietro"/"avanti" del browser): dentro
+  // una canzone portano alla precedente / successiva invece di cambiare pagina.
+  function sideButton(e) { return e.button === 3 ? -1 : e.button === 4 ? 1 : 0; }
+  ['mousedown', 'mouseup', 'auxclick'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      var d = sideButton(e);
+      if (!d || els.viewer.hidden || !current) return;
+      e.preventDefault();
+      if (type === 'mouseup') stepSong(d);
+    }, true);
+  });
+
+  // Swipe orizzontale sul testo: a sinistra la successiva, a destra la precedente.
+  // Non scatta se il testo si può ancora scorrere di lato in quella direzione,
+  // né sulla striscia degli accordi, né con due dita (zoom).
+  (function () {
+    var sx = 0, sy = 0, st = 0, ok = false, sl = 0;
+    els.viewer.addEventListener('touchstart', function (e) {
+      ok = e.touches.length === 1 && !e.target.closest('#chordStrip, .vbar, input, button, a');
+      if (!ok) return;
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); sl = els.scroller.scrollLeft;
+    }, { passive: true });
+    els.viewer.addEventListener('touchend', function (e) {
+      if (!ok || !current || e.changedTouches.length !== 1) return;
+      ok = false;
+      var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.5 || Date.now() - st > 700) return;
+      var sc = els.scroller, maxL = sc.scrollWidth - sc.clientWidth;
+      if (sc.scrollLeft !== sl) return; // il gesto ha fatto scorrere il testo di lato
+      if (dx < 0 && maxL > 2 && sc.scrollLeft < maxL - 2) return;
+      if (dx > 0 && maxL > 2 && sc.scrollLeft > 2) return;
+      var n = neighbours(current.id), target = dx < 0 ? n.next : n.prev;
+      if (!target) return;
+      els.viewer.classList.add(dx < 0 ? 'swipe-next' : 'swipe-prev');
+      setTimeout(function () { els.viewer.classList.remove('swipe-next', 'swipe-prev'); }, 250);
+      stepSong(dx < 0 ? 1 : -1);
+    }, { passive: true });
+  })();
+
+  // ---------- Striscia degli accordi sempre in vista ----------
+  // Resta attaccata sotto la barra in alto; scorrendo diventa più compatta.
+  function updateStickyOffsets() {
+    var vb = document.querySelector('.vbar');
+    if (vb) document.documentElement.style.setProperty('--vbar-h', vb.offsetHeight + 'px');
+  }
+  window.addEventListener('resize', updateStickyOffsets);
+  window.addEventListener('scroll', function () {
+    if (els.viewer.hidden) return;
+    $('chordStrip').classList.toggle('stuck', window.scrollY > 40);
+  }, { passive: true });
+
   $('plPrev').addEventListener('click', function () { stepPl(-1); });
   $('plNext').addEventListener('click', function () { stepPl(1); });
   els.list.addEventListener('click', function (e) {
@@ -907,6 +1005,9 @@
     currentText = '';
     updateTransposeUi();
     renderVideo(s);
+    renderSongNav(s);
+    $('chordStrip').classList.remove('stuck');
+    setTimeout(updateStickyOffsets, 0);
     requestWakeLock();
 
     var token = ++loadToken;
@@ -1322,8 +1423,8 @@
       else if (e.key === 'g' || e.key === 'G') toggleInstrument();
       else if (e.key === '[') setShift(getShift() - 1);
       else if (e.key === ']') setShift(getShift() + 1);
-      else if ((e.key === 'n' || e.key === 'N') && viewerPl) stepPl(1);
-      else if ((e.key === 'p' || e.key === 'P') && viewerPl) stepPl(-1);
+      else if (e.key === 'ArrowRight' || e.key === 'n' || e.key === 'N') { e.preventDefault(); stepSong(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'p' || e.key === 'P') { e.preventDefault(); stepSong(-1); }
     } else if (e.key === '/' && !typing) {
       e.preventDefault();
       els.q.focus();
