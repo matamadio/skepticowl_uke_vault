@@ -704,6 +704,18 @@
     if (b) stepSong(Number(b.getAttribute('data-step')));
   });
 
+  // Tasti laterali del mouse (di solito "indietro"/"avanti" del browser): dentro
+  // una canzone portano alla precedente / successiva invece di cambiare pagina.
+  function sideButton(e) { return e.button === 3 ? -1 : e.button === 4 ? 1 : 0; }
+  ['mousedown', 'mouseup', 'auxclick'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      var d = sideButton(e);
+      if (!d || els.viewer.hidden || !current) return;
+      e.preventDefault();
+      if (type === 'mouseup') stepSong(d);
+    }, true);
+  });
+
   // Swipe orizzontale sul testo: a sinistra la successiva, a destra la precedente.
   // Non scatta se il testo si può ancora scorrere di lato in quella direzione,
   // né sulla striscia degli accordi, né con due dita (zoom).
@@ -1411,8 +1423,8 @@
       else if (e.key === 'g' || e.key === 'G') toggleInstrument();
       else if (e.key === '[') setShift(getShift() - 1);
       else if (e.key === ']') setShift(getShift() + 1);
-      else if (e.key === 'n' || e.key === 'N') stepSong(1);
-      else if (e.key === 'p' || e.key === 'P') stepSong(-1);
+      else if (e.key === 'ArrowRight' || e.key === 'n' || e.key === 'N') { e.preventDefault(); stepSong(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'p' || e.key === 'P') { e.preventDefault(); stepSong(-1); }
     } else if (e.key === '/' && !typing) {
       e.preventDefault();
       els.q.focus();
