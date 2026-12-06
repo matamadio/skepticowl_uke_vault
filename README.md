@@ -21,7 +21,7 @@ build sulla cartella vera.
 | `index.html`, `app.js`, `style.css` | L'app: elenco + visualizzatore |
 | `compat.js` | Funzioni mancanti nei browser vecchi (Firefox 52 sul tablet Android 4.0); in quelli recenti non fa nulla |
 | `sw.js`, `manifest.webmanifest`, `icons/` | App installabile e uso offline |
-| `songs/`, `songs.json`, `canzonieri/`, `canzonieri.json` | **Generati** dal build: non modificarli a mano |
+| `songs/`, `songs.json`, `songs-history.json`, `canzonieri/`, `canzonieri.json` | **Generati** dal build: non modificarli a mano |
 | `reflow.js`, `tools/test_reflow.js` | Modalità *A capo* e il suo test su tutte le canzoni (`node tools/test_reflow.js`, gira anche su GitHub a ogni modifica) |
 | `tools/Aggiorna sito.bat`, `tools/aggiorna.bat` | Aggiornamento con un doppio clic dalla cartella Uke |
 | `vendor/pdfjs/` | PDF.js (Mozilla, licenza Apache 2.0) per mostrare gli spartiti PDF nella pagina |
@@ -170,9 +170,12 @@ vengono scaricate per l'offline.
   }
   ```
 
-- L'id di una canzone dipende dal suo percorso: se **rinomini o sposti** un
-  file, preferito, contatore e ultimo utilizzo di quella canzone ripartono da
-  zero.
+- L'id di una canzone dipende dal suo percorso, quindi rinominare o spostare
+  un file gli cambia l'id. Il build però ricorda le canzoni che non ci sono più
+  in `songs-history.json`, e l'app **ritrova da sola le canzoni rinominate**
+  (contenuto identico, oppure stesso artista e titolo) in playlist, preferiti e
+  contatori. Quelle davvero tolte compaiono nelle playlist con il vecchio nome
+  ("non più nella raccolta").
 
 ### Tag (tags.json)
 
