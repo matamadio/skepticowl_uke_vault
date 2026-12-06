@@ -387,6 +387,34 @@ def stamp_assets(out):
             f.write(new)
 
 
+def update_history(out, songs):
+    """songs-history.json: canzoni che non ci sono più (rinominate o tolte), con
+    l'ultimo nome e l'hash del contenuto. L'app le usa per ritrovare nelle
+    playlist e nei preferiti le canzoni rinominate, e per mostrare il vecchio
+    nome di quelle sparite. Va scritto prima di sovrascrivere songs.json."""
+    path = os.path.join(out, "songs-history.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            hist = json.load(f)
+    except (OSError, ValueError):
+        hist = {}
+    try:
+        with open(os.path.join(out, "songs.json"), encoding="utf-8") as f:
+            previous = json.load(f).get("songs", [])
+    except (OSError, ValueError):
+        previous = []
+    now = {s["id"] for s in songs}
+    today = datetime.date.today().isoformat()
+    for s in previous:
+        if s["id"] not in now:
+            hist[s["id"]] = {"artist": s.get("artist", ""), "title": s.get("title", ""),
+                             "path": s.get("path", ""), "h": s.get("h", ""), "seen": today}
+    hist = {k: v for k, v in hist.items() if k not in now}
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(hist, f, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        f.write("\n")
+
+
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
@@ -535,6 +563,7 @@ def main(argv=None):
         "tags": [name for name, _ in tags],
         "songs": songs,
     }
+    update_history(out, songs)
     with open(os.path.join(out, "songs.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
         f.write("\n")

@@ -460,7 +460,7 @@
           '<span class="num">' + (i + 1) + '</span>' +
           (s ? '<a href="#/song/' + sid + '?pl=' + p.id + '" data-open="' + sid + '"><span class="t">' + escapeHtml(s.title) +
             '</span>' + (s.artist ? '<span class="m">' + escapeHtml(s.artist) + '</span>' : '') + '</a>'
-            : '<a class="missing"><span class="t">Canzone non trovata</span><span class="m">forse è stata rinominata</span></a>') +
+            : missingSong(sid)) +
           '<button type="button" class="mini" data-pl-up="' + i + '" aria-label="Su"' + (i ? '' : ' disabled') + '>&#9650;</button>' +
           '<button type="button" class="mini" data-pl-down="' + i + '" aria-label="Giù"' + (i < p.songs.length - 1 ? '' : ' disabled') + '>&#9660;</button>' +
           '<button type="button" class="mini" data-pl-remove="' + i + '" aria-label="Togli">&#10005;</button></div>');
@@ -531,7 +531,7 @@
       html.push('<div class="song plrow"><span class="num">' + (i + 1) + '</span>' +
         (s ? '<a href="#/song/' + sid + '"><span class="t">' + escapeHtml(s.title) + '</span>' +
           (s.artist ? '<span class="m">' + escapeHtml(s.artist) + '</span>' : '') + '</a>'
-          : '<a class="missing"><span class="t">Canzone non trovata</span><span class="m">forse è stata rinominata</span></a>') + '</div>');
+          : missingSong(sid)) + '</div>');
     });
     if (!shared.songs.length) html.push('<p class="empty">Il link non contiene canzoni.</p>');
     els.list.innerHTML = html.join('');
@@ -2055,7 +2055,63 @@
   }
 
   // dopo un'unione: canzoni importate, cartelle, elenco e stella aggiornati
+  // ---------- Canzoni rinominate ----------
+  // songs-songHistory.json (scritto dal build) ricorda le canzoni che non ci sono
+  // più: si ritrovano nella raccolta attuale per contenuto identico (hash) o per
+  // stesso artista e titolo, e playlist, preferiti e contatori vengono
+  // aggiornati. Quelle davvero sparite mostrano almeno il vecchio nome.
+  var songHistory = {};
+  function findRenamed(oldId) {
+    var h = songHistory[oldId];
+    if (!h) return null;
+    var same = h.h ? songs.filter(function (s) { return !s.local && s.h === h.h; }) : [];
+    var key = foldSearch(h.artist) + '|' + foldSearch(h.title);
+    var byName = songs.filter(function (s) { return !s.local && foldSearch(s.artist) + '|' + foldSearch(s.title) === key; });
+    if (same.length === 1) return same[0].id;
+    if (same.length > 1) { // stesso contenuto in più file: meglio quello con lo stesso nome
+      var both = same.filter(function (s) { return byName.indexOf(s) !== -1; });
+      return (both[0] || same[0]).id;
+    }
+    return byName.length ? byName[0].id : null;
+  }
+  function migrateRenamed() {
+    var n = 0, map = {};
+    function to(id) {
+      if (byId[id] || !songHistory[id]) return null;
+      if (!(id in map)) map[id] = findRenamed(id);
+      return map[id];
+    }
+    state.playlists.forEach(function (p) {
+      var changed = false;
+      p.songs = p.songs.map(function (id) { var nid = to(id); if (nid) { n++; changed = true; return nid; } return id; });
+      if (changed) p.updated = Date.now();
+    });
+    ['favs', 'plays', 'last'].forEach(function (k) {
+      Object.keys(state[k]).forEach(function (id) {
+        var nid = to(id);
+        if (!nid) return;
+        // il massimo (non la somma), così rifarlo dopo una sincronizzazione non cambia nulla
+        state[k][nid] = Math.max(Number(state[k][nid]) || 0, Number(state[k][id]) || 0);
+        delete state[k][id];
+        if (k === 'favs') { state.deleted.favs[id] = Date.now(); n++; }
+      });
+    });
+    if (n) {
+      save();
+      toast(n === 1 ? 'Ritrovata una canzone rinominata nelle tue playlist o nei preferiti' :
+        'Ritrovate ' + n + ' canzoni rinominate nelle tue playlist e nei preferiti');
+    }
+    return n;
+  }
+  function missingSong(id) {
+    var h = songHistory[id];
+    return '<a class="missing"><span class="t">' + (h ? escapeHtml(h.title) + '</span><span class="m">' +
+      (h.artist ? escapeHtml(h.artist) + ' · ' : '') + 'non più nella raccolta (file: ' + escapeHtml(h.path) + ')' :
+      'Canzone non trovata</span><span class="m">forse è stata rinominata') + '</span></a>';
+  }
+
   function refreshAfterMerge() {
+    if (migrateRenamed()) { /* toast già mostrato */ }
     songs.filter(function (s) { return s.local; }).forEach(function (s) {
       songs.splice(songs.indexOf(s), 1);
       delete byId[s.id];
@@ -2203,9 +2259,12 @@
     state.local.forEach(addLocalSong);
     fillFolders();
     applySettings();
-    return fetch('canzonieri.json', { cache: 'no-cache' }).then(function (r) {
+    var hist = fetch('songs-history.json', { cache: 'no-cache' }).then(function (r) {
+      return r.ok ? r.json() : {};
+    }).catch(function () { return {}; }).then(function (hh) { songHistory = hh || {}; migrateRenamed(); });
+    return Promise.all([fetch('canzonieri.json', { cache: 'no-cache' }).then(function (r) {
       return r.ok ? r.json() : { items: [] };
-    }).catch(function () { return { items: [] }; });
+    }).catch(function () { return { items: [] }; }), hist]).then(function (r) { return r[0]; });
   }).then(function (data) {
     books = (data && data.items) || [];
     books.forEach(function (b) { b._key = foldSearch(b.title); });
