@@ -23,6 +23,7 @@ build sulla cartella vera.
 | `sw.js`, `manifest.webmanifest`, `icons/` | App installabile e uso offline |
 | `songs/`, `songs.json`, `songs-history.json`, `canzonieri/`, `canzonieri.json` | **Generati** dal build: non modificarli a mano |
 | `reflow.js`, `tools/test_reflow.js` | Modalità *A capo* e il suo test su tutte le canzoni (`node tools/test_reflow.js`, gira anche su GitHub a ogni modifica) |
+| `tabs.js`, `tools/test_tabs.js` | Trasposizione delle tablature e il suo test su tutte le canzoni, da -11 a +11 (`node tools/test_tabs.js`; `-v` elenca i blocchi non trasposti) |
 | `tools/Aggiorna sito.bat`, `tools/aggiorna.bat` | Aggiornamento con un doppio clic dalla cartella Uke |
 | `vendor/pdfjs/` | PDF.js (Mozilla, licenza Apache 2.0) per mostrare gli spartiti PDF nella pagina |
 | `tools/esempi/` | Txt di prova (tab, accordi allineati, cp1252, UTF-16, righe lunghe) |
@@ -305,6 +306,26 @@ controllare) e le canzoni senza accordi riconosciuti.
     diagrammi, mantenendo l'allineamento sopra le parole; il numero (+2, −1…)
     riporta alla tonalità originale. La trasposizione è ricordata per ogni
     canzone.
+  - **Tablature trasposte**: ♭ / ♯ cambiano anche i numeri delle tablature (i
+    comandi compaiono anche nelle canzoni che hanno solo tablature). Per ogni
+    blocco si prova, nell'ordine:
+    1. spostare tutti i tasti sulla stessa corda;
+    2. suonare le stesse note su altre corde, con pochi salti di mano; se il
+       blocco ha solo alcune corde dell'ukulele, si aggiunge la riga che manca;
+    3. spostare tutto il blocco di un'ottava: sopra compare
+       `▲ tab un'ottava sopra` o `▼ tab un'ottava sotto`;
+    4. altrimenti il blocco resta com'è, nella tonalità originale, con
+       l'avviso `⚠ tab non trasposta`.
+
+    Le corde restano allineate, con battute e accordi sopra le stesse note.
+    L'accordatura si legge dalle etichette (`A E C G`, `e B G D A E`,
+    `G D A E`…); senza etichette 4 righe sono un ukulele e 6 una chitarra. Il
+    Sol dell'ukulele è acuto, a meno che nel file ci sia scritto `low G`. Se le
+    etichette non corrispondono a un'accordatura nota (es. `E A C G`) i tasti si
+    spostano solo sulla stessa corda. Non si traspongono gli armonici e le cifre
+    attaccate che si possono leggere in più modi. I tasti arrivano al massimo al
+    15 sull'ukulele e al 19 su chitarra e basso (o al più alto già usato nel
+    blocco). I file non cambiano: la trasposizione è solo sullo schermo.
   - **Ukulele / Chitarra**: il riquadro all'inizio della striscia dei diagrammi
     (o il tasto `G`) passa dai diagrammi per ukulele (GCEA) a quelli per
     chitarra (EADGBE). La scelta vale per tutte le canzoni.

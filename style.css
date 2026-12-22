@@ -457,6 +457,8 @@ svg.chord .mx { font-size: 10px; fill: var(--muted); }
 svg.chord .alt { font-size: 8.5px; fill: var(--muted); }
 
 /* Accordi dentro il testo: grassetto (stessa larghezza nei font monospazio) */
+/* Avviso sopra una tablatura spostata d'ottava o non trasposta */
+#text .tabnote { color: var(--muted); font-size: .85em; font-weight: 700; }
 #text b.ch { font-weight: 700; color: var(--accent); }
 
 /* ---------- Tag ---------- */

@@ -1,5 +1,5 @@
 # A ogni modifica: ogni canzone in elenco ha il suo file (nome esatto) e la
-# modalità "A capo" non sposta gli accordi
+# modalità "A capo" non sposta gli accordi, le tablature trasposte sono giuste
 name: Test
 on:
   push:
@@ -14,3 +14,4 @@ jobs:
           node-version: 20
       - run: node tools/test_files.js
       - run: node tools/test_reflow.js
+      - run: node tools/test_tabs.js
