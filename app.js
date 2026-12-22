@@ -1089,26 +1089,51 @@
   var TAB_RE = /^\s*[A-Ga-g][#b]?\s*[|:]?-*[|:]?[-0-9hpbr\/\\~x|]{4,}/;
   var NOISE_RE = /^(?:x\d+|\d+x|[-|\/.:%*]+|\(?x?\d+\)?|n\.?c\.?|\d{4})$/i;
   var ITA_RE = /^(Do|Re|Mi|Fa|Sol|La|Si|DO|RE|MI|FA|SOL|LA|SI)/;
-  // plain: restituisce testo semplice (trasposto) invece di HTML
-  function markChords(text, chords, shift, plain) {
+  // plain: restituisce testo semplice (trasposto) invece di HTML.
+  // tabs (facoltativo, da Tabs.transpose): tabs.spans[riga] = pezzi di riga che
+  // sono corde di una tablatura (l'etichetta "A|" non è un accordo);
+  // tabs.done[riga] = accordi già trasposti, vanno solo messi in grassetto.
+  function markChords(text, chords, shift, plain, tabs) {
     var esc = plain ? function (s) { return s; } : escapeHtml;
-    function bold(s) { return plain ? s : '<b class="ch">' + escapeHtml(s) + '</b>'; }
-    if (!chords.length) return esc(text);
+    if (!chords.length && !tabs) return esc(text);
+    var set = chordSet(chords), shown = shift && tabs ? chordSet(shiftAll(chords, shift)) : set;
+    return text.split('\n').map(function (line, i) {
+      if (tabs && Tabs.isNotice(line)) return plain ? line : noticeHtml(line);
+      var spans = tabs && tabs.spans[i], done = tabs && tabs.done[i];
+      return markLine(line, done ? shown : set, done ? 0 : shift, plain, spans).join('');
+    }).join('\n');
+  }
+  function noticeHtml(line) { return '<span class="tabnote">' + escapeHtml(line) + '</span>'; }
+  function chordSet(chords) {
     var set = {};
     chords.forEach(function (c) { set[c] = 1; });
+    return set;
+  }
+  function shiftAll(chords, shift) {
+    return chords.map(function (c) { return window.UkeChords ? UkeChords.transpose(c, shift) : c; });
+  }
+  // Una riga -> pezzi: [testo], oppure con spans [testo, corda, testo, ...]
+  function markLine(line, set, shift, plain, spans) {
+    var esc = plain ? function (s) { return s; } : escapeHtml;
+    function bold(s) { return plain ? s : '<b class="ch">' + escapeHtml(s) + '</b>'; }
     function tr(c) { return shift && window.UkeChords ? UkeChords.transpose(c, shift) : c; }
-    return text.split('\n').map(function (line) {
-      if (TAB_RE.test(line)) return esc(line);
-      var toks = line.replace(/\[[^\]\s]{1,16}\]/g, ' ').split(/[\s|]+/).filter(function (t) {
-        return t && !NOISE_RE.test(t);
-      });
-      var hits = toks.filter(function (t) { return set[t] || set[t.replace(/^[(\[]+|[)\],;!?.]+$/g, '')]; }).length;
-      var chordLine = toks.length && hits >= 0.6 * toks.length && !lalala(toks);
-      // pezzi: [Accordo] | spazi | parola. Trasponendo, un accordo può
-      // cambiare lunghezza (C -> C#): nelle righe di accordi lo spazio che
-      // segue si accorcia o si allunga, così le colonne restano allineate.
-      var debt = 0;
-      return (line.match(/\[([^\]\s]{1,16})\]|[^\s|\[]+|[\s|]+|\[/g) || []).map(function (m) {
+    if (!spans && TAB_RE.test(line)) return [esc(line)];
+    var bits = [], last = 0;
+    (spans || []).forEach(function (s) { bits.push(line.slice(last, s[0]), line.slice(s[0], s[1])); last = s[1]; });
+    bits.push(line.slice(last));
+    var words = bits.filter(function (_, k) { return k % 2 === 0; }).join(' ');
+    var toks = words.replace(/\[[^\]\s]{1,16}\]/g, ' ').split(/[\s|]+/).filter(function (t) {
+      return t && !NOISE_RE.test(t);
+    });
+    var hits = toks.filter(function (t) { return set[t] || set[t.replace(/^[(\[]+|[)\],;!?.]+$/g, '')]; }).length;
+    var chordLine = toks.length && hits >= 0.6 * toks.length && !lalala(toks);
+    // pezzi: [Accordo] | spazi | parola. Trasponendo, un accordo può
+    // cambiare lunghezza (C -> C#): nelle righe di accordi lo spazio che
+    // segue si accorcia o si allunga, così le colonne restano allineate.
+    var debt = 0;
+    return bits.map(function (bit, k) {
+      if (k % 2) return esc(bit); // corda di una tablatura
+      return (bit.match(/\[([^\]\s]{1,16})\]|[^\s|\[]+|[\s|]+|\[/g) || []).map(function (m) {
         if (/^[\s|]+$/.test(m)) {
           if (debt && chordLine && /^ +$/.test(m)) {
             if (debt > 0) { var cut = Math.min(debt, m.length - 1); m = m.slice(cut); debt -= cut; }
@@ -1137,7 +1162,7 @@
         debt += out.length - core.length;
         return esc(m.slice(0, i)) + bold(out) + esc(m.slice(i + core.length));
       }).join('');
-    }).join('\n');
+    });
   }
 
   // ---------- Trasposizione e strumento ----------
@@ -1153,11 +1178,31 @@
     showSongText();
   }
   function updateTransposeUi() {
-    var n = getShift(), has = !!(current && current.chords && current.chords.length);
+    var n = getShift(), has = !!(current && ((current.chords && current.chords.length) || songHasTabs()));
     $('trGroup').hidden = !has;
     $('trLabel').textContent = n ? (n > 0 ? '+' + n : '\u2212' + (-n)) : 'Tono';
     $('trLabel').classList.toggle('on', !!n);
     $('trLabel').title = n ? 'Trasposta di ' + n + ' semitoni: tocca per tornare alla tonalità originale' : 'Tonalità originale';
+  }
+  // Tablature (tabs.js): si parte sempre dal testo originale; l'ultimo risultato
+  // resta pronto perché il testo si ridisegna spesso (rotazione, carattere)
+  var tabCache = {};
+  function songHasTabs() {
+    if (!window.Tabs || !currentText) return false;
+    if (tabCache.text !== currentText) tabCache = { text: currentText, has: Tabs.hasTabs(currentText) };
+    return tabCache.has;
+  }
+  function transposedTabs(shift) {
+    if (!shift || !songHasTabs()) return null;
+    if (tabCache.shift !== shift || tabCache.id !== current.id) {
+      var set = chordSet(current.chords || []);
+      tabCache.shift = shift;
+      tabCache.id = current.id;
+      tabCache.result = Tabs.transpose(currentText, shift, function (line, spans) {
+        return markLine(line, set, shift, true, spans).filter(function (_, k) { return k % 2 === 0; });
+      });
+    }
+    return tabCache.result;
   }
   // (ri)disegna testo e diagrammi della canzone aperta
   function showSongText() {
@@ -1166,19 +1211,22 @@
     renderChords();
     applyLayout(true);
   }
-  // Testo nel <pre>: trasposizione -> (A capo: tab in spazi e a capo alla
-  // larghezza W) -> accordi in grassetto. La posizione di lettura si mantiene.
+  // Testo nel <pre>: trasposizione (tablature, poi accordi) -> (A capo: tab in
+  // spazi e a capo alla larghezza W) -> accordi in grassetto. La posizione di
+  // lettura si mantiene.
   function renderText(W) {
     if (!current || !currentText) return;
     var chords = current.chords || [], shift = getShift(), html;
     var docH = document.documentElement.scrollHeight, ratio = docH ? window.scrollY / docH : 0;
+    var tabs = transposedTabs(shift), text = tabs ? tabs.text : currentText;
     if (W) {
-      var plain = markChords(Reflow.expandTabs(currentText), chords, shift, true);
-      var shown = shift ? chords.map(function (c) { return UkeChords.transpose(c, shift); }) : chords;
-      html = markChords(Reflow.reflow(plain, W), shown, 0);
+      var plain = markChords(Reflow.expandTabs(text), chords, shift, true, tabs);
+      var shown = shift ? shiftAll(chords, shift) : chords;
+      html = markChords(Reflow.reflow(plain, W), shown, 0, false, tabs && { spans: {}, done: {} });
     } else {
-      html = markChords(currentText, chords, shift);
+      html = markChords(text, chords, shift, false, tabs);
     }
+    maxCols = columns(text); // una tablatura trasposta può essere più larga
     els.text.className = '';
     els.text.innerHTML = html;
     renderedW = W || null;
