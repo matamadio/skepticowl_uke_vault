@@ -1,3 +1,5 @@
+[Verse]
+
 A
 How Santos goes?
 G
@@ -11,15 +13,37 @@ Where is she now?
 G
 It doesn't have an address
 
+
+[Bridge]
 F       C        G  C   D
 Roaming barefoot on the plains
 F	C	G	 D
 Walking miles before she reach
-
 A#  F
 Gay earth!
+Eb  A#
+Gay earth!
 
-She's down in gay earth
-gay earth, gay earth oooh oooooh
-She's blessed in gay earth
-gay earth, gay earth oooh oooooh
+[Chorus]
+
+She's down to
+Eb         A#         F
+gay earth, gay earth, gay earth du du du
+She's blessed in
+gay earth, gay earth, gay earth du du du
+She walks to
+gay earth, gay earth, gay earth du du du
+		Gm		A#m
+She's happy at gay earth, gay earth!
+
+[Instrumental]
+
+A  G  x3
+F C G D
+A
+
+[Coda]
+
+A G D A x4
+Am Gm C A#m
+A
