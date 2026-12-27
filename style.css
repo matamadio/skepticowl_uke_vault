@@ -6,6 +6,7 @@
   --line: #e2ddd4;
   --accent: #9a5b13;
   --accent-soft: #f3e4cf;
+  --section: #0b62a8;
   --star: #d39200;
   --paper: #ffffff;
   --mono: Consolas, "Cascadia Mono", Menlo, "DejaVu Sans Mono", "Courier New", monospace;
@@ -22,6 +23,7 @@
     --line: #3a3732;
     --accent: #e0a35a;
     --accent-soft: #3d3022;
+    --section: #6db9f2;
     --star: #f2b630;
     --paper: #161513;
     color-scheme: dark;
@@ -35,6 +37,7 @@
   --line: #3a3732;
   --accent: #e0a35a;
   --accent-soft: #3d3022;
+  --section: #6db9f2;
   --star: #f2b630;
   --paper: #161513;
   color-scheme: dark;
@@ -460,6 +463,8 @@ svg.chord .alt { font-size: 8.5px; fill: var(--muted); }
 /* Avviso sopra una tablatura spostata d'ottava o non trasposta */
 #text .tabnote { color: var(--muted); font-size: .85em; font-weight: 700; }
 #text b.ch { font-weight: 700; color: var(--accent); }
+/* Nomi delle sezioni: cambia solo il colore, le colonne non si spostano */
+#text .sec { color: var(--section); }
 
 /* ---------- Tag ---------- */
 /* Chip dei tag su più righe; su telefono compatti */
