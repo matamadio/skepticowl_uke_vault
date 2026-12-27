@@ -19,6 +19,7 @@ It's showtime for dry climes
     Am        G           C    (C C F C)
 And bedlam is dreaming of rain
 
+[Chorus]
 	 Am 	      G 	  F  C   (C G Am)
 When the hills of Los Angeles are burning
 Am 	       G 	      F	     C 	  (C G Am)
@@ -48,7 +49,18 @@ Catch it on prime time, story at nine
 The whole world is going insane
 
 [Chorus]
+	 Am 	      G 	  F  C   (C G Am)
+When the hills of Los Angeles are burning
+Am 	       G 	      F	     C 	  (C G Am)
+Palm trees are candles in the murder wind
+	Am 		 E7
+So many lives are on the breeze
+	 Am 		  F
+Even the stars are ill at ease
+	Am	   G  C    (CCFCCFCCFCCF)
+And Los Angeles is burning
 
+[Bridge]
 	  F	Fm
 A placard reads
 	   C
@@ -76,4 +88,14 @@ A|-1/3--5/7--5--5/10-10-10-10\0-|
 
 C C F C C F C C F C
 
-Chorus
+[Chorus]
+	 Am 	      G 	  F  C   (C G Am)
+When the hills of Los Angeles are burning
+Am 	       G 	      F	     C 	  (C G Am)
+Palm trees are candles in the murder wind
+	Am 		 E7
+So many lives are on the breeze
+	 Am 		  F
+Even the stars are ill at ease
+	Am	   G  C    (CCFCCFCCFCCF)
+And Los Angeles is burning
