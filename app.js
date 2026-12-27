@@ -1104,6 +1104,11 @@
     }).join('\n');
   }
   function noticeHtml(line) { return '<span class="tabnote">' + escapeHtml(line) + '</span>'; }
+  // Nomi delle sezioni ([Intro], Chorus:) in un altro colore (sections.js)
+  function findSections(text) { return text.split('\n').map(Sections.find); }
+  function paintSections(html, found) {
+    return html.split('\n').map(function (line, i) { return Sections.paint(line, found[i] || []); }).join('\n');
+  }
   function chordSet(chords) {
     var set = {};
     chords.forEach(function (c) { set[c] = 1; });
@@ -1222,9 +1227,13 @@
     if (W) {
       var plain = markChords(Reflow.expandTabs(text), chords, shift, true, tabs);
       var shown = shift ? shiftAll(chords, shift) : chords;
-      html = markChords(Reflow.reflow(plain, W), shown, 0, false, tabs && { spans: {}, done: {} });
+      var from = {}, wrapped = Reflow.reflow(plain, W, from);
+      html = markChords(wrapped, shown, 0, false, tabs && { spans: {}, done: {} });
+      // le etichette si cercano prima di andare a capo: un verso spezzato può cominciare con "solo"
+      if (window.Sections) html = paintSections(html, Sections.mapWrapped(findSections(plain), wrapped.split('\n'), from.src));
     } else {
       html = markChords(text, chords, shift, false, tabs);
+      if (window.Sections) html = paintSections(html, findSections(markChords(text, chords, shift, true, tabs)));
     }
     maxCols = columns(text); // una tablatura trasposta può essere più larga
     els.text.className = '';

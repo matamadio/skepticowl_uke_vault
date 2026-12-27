@@ -23,6 +23,7 @@ build sulla cartella vera.
 | `sw.js`, `manifest.webmanifest`, `icons/` | App installabile e uso offline |
 | `songs/`, `songs.json`, `songs-history.json`, `canzonieri/`, `canzonieri.json` | **Generati** dal build: non modificarli a mano |
 | `reflow.js`, `tools/test_reflow.js` | Modalità *A capo* e il suo test su tutte le canzoni (`node tools/test_reflow.js`, gira anche su GitHub a ogni modifica) |
+| `sections.js`, `tools/test_sections.js` | Nomi delle sezioni (`[Chorus]`, `Intro:`…) da colorare e il suo test su tutte le canzoni (`node tools/test_sections.js`; `-v` elenca le etichette per frequenza) |
 | `tabs.js`, `tools/test_tabs.js` | Trasposizione delle tablature e il suo test su tutte le canzoni, da -11 a +11 (`node tools/test_tabs.js`; `-v` elenca i blocchi non trasposti) |
 | `tools/Aggiorna sito.bat`, `tools/aggiorna.bat` | Aggiornamento con un doppio clic dalla cartella Uke |
 | `vendor/pdfjs/` | PDF.js (Mozilla, licenza Apache 2.0) per mostrare gli spartiti PDF nella pagina |
@@ -331,6 +332,10 @@ controllare) e le canzoni senza accordi riconosciuti.
     chitarra (EADGBE). La scelta vale per tutte le canzoni.
   - Gli accordi dentro il testo sono in grassetto colorato (stesse regole del
     riconoscimento, l'allineamento resta identico).
+  - I **nomi delle sezioni** (`[Intro]`, `[Verse 2]`, `Chorus:`, `(Rit.)`,
+    `Solo`…) sono in un altro colore. Tra quadre valgono ovunque; senza quadre
+    solo a inizio riga, con i due punti, tra tonde o da soli sulla riga (al
+    massimo con `x2`, un numero o gli accordi staccati da almeno due spazi).
   - **Accordi**: in cima alla canzone i diagrammi (ukulele GCEA) degli accordi
     usati in quel file, nell'ordine in cui compaiono. Un tocco su un
     diagramma mostra un'altra diteggiatura (fino a 4, indicate con 1/4…).

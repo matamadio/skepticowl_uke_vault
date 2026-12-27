@@ -53,7 +53,7 @@
     return n >= 0.6 * toks.length && !lalala ? 'chord' : 'text';
   }
 
-  // Riga di accordi + riga di testo -> [[accordi, testo], ...]
+  // Riga di accordi + riga di testo -> [[accordi, testo, colonna di partenza], ...]
   function wrapPair(ch, ly, W) {
     var spans = [], re = /\S+/g, m, starts = {};
     while ((m = re.exec(ch))) { spans.push([m.index, m.index + m[0].length]); starts[m.index] = 1; }
@@ -67,14 +67,14 @@
       return false;
     }
     while (start < L) {
-      if (L - start <= W) { out.push([ch.slice(start), ly.slice(start)]); break; }
+      if (L - start <= W) { out.push([ch.slice(start), ly.slice(start), start]); break; }
       b = null;
       for (c = start + W; c > start; c--) if (ok(c)) { b = c; break; }
       if (b === null) {
         for (c = start + W + 1; c < L; c++) if (ok(c)) { b = c; break; }
         if (b === null) b = L;
       }
-      out.push([ch.slice(start, b), ly.slice(start, b)]);
+      out.push([ch.slice(start, b), ly.slice(start, b), start]);
       // il pezzo successivo comincia dalla prossima parola (o dal prossimo accordo)
       var nxt = b;
       while (nxt < L && !starts[nxt] && (nxt >= ly.length || ly.charAt(nxt) === ' ')) {
@@ -86,7 +86,8 @@
     return out;
   }
 
-  function wrapText(line, W) {
+  // at raccoglie la colonna di partenza di ogni pezzo
+  function wrapText(line, W, at) {
     var out = [], start = 0;
     while (line.length - start > W) {
       var b = line.slice(start, start + W + 1).lastIndexOf(' ');
@@ -95,10 +96,12 @@
         if (k < 0) break;
         b = k - start;
       }
+      at.push(start);
       out.push(line.slice(start, start + b).replace(/\s+$/, ''));
       start += b;
       while (line.charAt(start) === ' ') start++;
     }
+    at.push(start);
     out.push(line.slice(start));
     return out;
   }
@@ -107,7 +110,7 @@
   function isAlnum(c) { return /[A-Za-z0-9]/.test(c); }
 
   // Blocco di righe di tablatura -> righe; tagli tutti nelle stesse colonne
-  function wrapTab(block, W, cutsOut) {
+  function wrapTab(block, W, cutsOut, at) {
     var M = 0, i;
     block.forEach(function (l) { if (l.length > M) M = l.length; });
     var lines = block.map(function (l) { return l + new Array(M - l.length + 1).join(' '); });
@@ -145,29 +148,31 @@
     if (cutsOut) segs.forEach(function (s) { cutsOut.push(s); });
     var out = [];
     segs.forEach(function (s, k) {
-      if (k) out.push('');
+      if (k) { out.push(''); at.push(null); }
       lines.forEach(function (l, j) {
         var pre = k ? (lab[j] + '    ').slice(0, labw) : '';
+        at.push([j, s[0] - pre.length]);
         out.push((pre + l.slice(s[0], s[1])).replace(/\s+$/, ''));
       });
     });
     return out;
   }
 
-  // details (facoltativo) raccoglie coppie e blocchi per i test
+  // details (facoltativo): pairs e tabs raccolgono coppie e blocchi per i test;
+  // src, per ogni riga prodotta, [riga, colonna] di partenza (null: riga aggiunta)
   function reflow(text, W, details) {
     var lines = expandTabs(text).split('\n').map(function (l) { return l.replace(/\s+$/, ''); });
-    var kinds = lines.map(classify), out = [], i = 0;
+    var kinds = lines.map(classify), out = [], src = [], i = 0, at;
     while (i < lines.length) {
       var k = kinds[i];
       // accordi scritti sopra una tablatura: vanno a capo con il blocco
       if (k === 'chord' && kinds[i + 1] === 'tab') { kinds[i] = k = 'tab'; }
       if (k === 'chord' && kinds[i + 1] === 'text') {
         var segs = wrapPair(lines[i], lines[i + 1], W);
-        if (details) details.pairs.push({ ch: lines[i], ly: lines[i + 1], segs: segs });
+        if (details && details.pairs) details.pairs.push({ ch: lines[i], ly: lines[i + 1], segs: segs });
         segs.forEach(function (s) {
-          if (s[0].trim()) out.push(s[0].replace(/\s+$/, ''));
-          if (s[1].trim()) out.push(s[1].replace(/\s+$/, ''));
+          if (s[0].trim()) { out.push(s[0].replace(/\s+$/, '')); src.push([i, s[2]]); }
+          if (s[1].trim()) { out.push(s[1].replace(/\s+$/, '')); src.push([i + 1, s[2]]); }
         });
         i += 2;
         continue;
@@ -176,14 +181,19 @@
         var j = i;
         while (j < lines.length && kinds[j] === 'tab') j++;
         var cuts = [];
-        out = out.concat(wrapTab(lines.slice(i, j), W, cuts));
-        if (details) details.tabs.push({ block: lines.slice(i, j), cuts: cuts });
+        at = [];
+        out = out.concat(wrapTab(lines.slice(i, j), W, cuts, at));
+        at.forEach(function (a) { src.push(a && [i + a[0], a[1]]); });
+        if (details && details.tabs) details.tabs.push({ block: lines.slice(i, j), cuts: cuts });
         i = j;
         continue;
       }
-      out = out.concat(wrapText(lines[i], W));
+      at = [];
+      out = out.concat(wrapText(lines[i], W, at));
+      at.forEach(function (c) { src.push([i, c]); });
       i++;
     }
+    if (details) details.src = src;
     return out.join('\n');
   }
 
