@@ -22,6 +22,7 @@
   var TAB_LINE = /^\s*[A-Ga-g][#b]?\s*[|:]?-*[|:]?[-0-9hpbr\/\\~x|]{4,}/;
   var TAB_BARE = /^[-0-9hpbrsvx~\/\\|().*^ ]+$/;
   var NOISE = /^(?:x\d+|\d+x|[-|\/.:%*]+|\(?x?\d+\)?|n\.?c\.?|\d{4})$/i;
+  var TAB_TAIL = /^(.*\S\s+)[A-Ga-g][#b]?\|[-0-9hpbr\/\\~x|]{4,}$/;
   var LABEL = /^\s*[A-Ga-g][#b]?\s*[|:]/;
 
   function expandTabs(text) {
@@ -186,6 +187,21 @@
         at.forEach(function (a) { src.push(a && [i + a[0], a[1]]); });
         if (details && details.tabs) details.tabs.push({ block: lines.slice(i, j), cuts: cuts });
         i = j;
+        continue;
+      }
+      // tablatura che comincia in coda a un verso e continua sotto, nella stessa
+      // colonna: se non ci sta va tutta sotto il verso, con le corde insieme
+      var tail = kinds[i + 1] === 'tab' && TAB_TAIL.exec(lines[i]), col = tail ? tail[1].length : 0, end = i + 1;
+      while (tail && kinds[end] === 'tab' && lines[end].search(/\S/) === col) end++;
+      if (end > i + 1 && lines.slice(i, end).some(function (l) { return l.length > W; })) {
+        var rows = lines.slice(i, end).map(function (l) { return l.slice(col); }), tcuts = [], tat = [];
+        at = [];
+        out = out.concat(wrapText(tail[1].replace(/\s+$/, ''), W, at));
+        at.forEach(function (c) { src.push([i, c]); });
+        out = out.concat(wrapTab(rows, W, tcuts, tat));
+        tat.forEach(function (a) { src.push(a && [i + a[0], a[1] + col]); });
+        if (details && details.tabs) details.tabs.push({ block: rows, cuts: tcuts });
+        i = end;
         continue;
       }
       at = [];

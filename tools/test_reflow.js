@@ -70,4 +70,17 @@ widths.forEach(function (W) {
   errors.slice(0, 10).forEach(function (e) { console.log('   ' + e.join(' | ')); });
   if (errors.length) failed = true;
 });
+
+// tablatura in coda a un verso: a capo va sotto il verso, con le corde insieme
+(function () {
+  var pad = '               ';
+  var text = 'I don\'t know why A|-2-0-----|\n' + pad + '  E|-----3-0-|\n' + pad + '  C|---------|\nSolo:';
+  var want = 'I don\'t know why\nA|-2-0-----|\nE|-----3-0-|\nC|---------|\nSolo:';
+  var d = {};
+  if (Reflow.reflow(text, 24, d) !== want || JSON.stringify(d.src) !== '[[0,0],[0,17],[1,17],[2,17],[3,0]]' ||
+      Reflow.reflow(text, 40) !== text) {
+    console.log('tablatura in coda a un verso: sbagliata\n' + Reflow.reflow(text, 24) + '\n' + JSON.stringify(d.src));
+    failed = true;
+  }
+})();
 process.exit(failed ? 1 : 0);

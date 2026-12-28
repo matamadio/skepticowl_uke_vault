@@ -5,7 +5,7 @@
 // cache sono per origine: nomi con il prefisso dell'app, e all'aggiornamento si
 // cancellano solo le cache di questa app (mai quelle degli altri siti).
 var PREFIX = 'skepticowl-vault-';
-var SHELL = PREFIX + 'shell-v9';
+var SHELL = PREFIX + 'shell-v10';
 var SONGS = PREFIX + 'songs-v1';
 var BOOKS = PREFIX + 'canzonieri-v1';
 var OLD = ['vault-shell-v1', 'vault-shell-v2', 'vault-shell-v3', 'vault-shell-v4', 'vault-shell-v5',
