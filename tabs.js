@@ -342,6 +342,7 @@
       return f >= 0 && f <= max && (f || soft || !n.hot);
     })) return null;
     var put = block.units.map(function (u) { return u.row; });
+    put.top = top;
     put.high = top > 12 && top > maxFretUsed(block); // più in alto del tasto 12: meglio altre corde
     return put;
   }
@@ -520,6 +521,7 @@
       });
     }
     res.cost = total;
+    res.top = high;
     res.high = high > (o.easy || 12);
     return res;
   }
@@ -546,10 +548,13 @@
     }
     function attempt(d, soft) {
       var p = simple(block, d, soft), first = p && { strings: id, put: p, d: d, how: 'simple' };
-      if (first && !p.high) return first;
+      // un'ottava più su, sulle stesse corde, può finire lontano: meglio altre
+      // corde se la mano resta molto più in basso
+      var top = first ? p.top : 0, far = d > 6 && top > 9 && top > maxFretUsed(block);
+      if (first && !p.high && !far) return first;
       for (var i = 0; i < sets.length; i++) {
         var q = refret(block, sets[i], { d: d, soft: soft, max: max });
-        if (q && !(first && q.high)) return { strings: sets[i], put: q, d: d, how: 'refret' };
+        if (q && !(first && q.high) && !(far && !p.high && q.top > top - 5)) return { strings: sets[i], put: q, d: d, how: 'refret' };
       }
       return first;
     }
