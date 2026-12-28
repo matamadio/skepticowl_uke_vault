@@ -18,7 +18,7 @@
     if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
   } catch (e) {}
 </script>
-<link rel="stylesheet" href="style.css?v=fee33aff">
+<link rel="stylesheet" href="style.css?v=c261667f">
 </head>
 <body>
 
@@ -105,6 +105,7 @@
   <div id="localBar" class="localbar" hidden></div>
   <div id="pdfBox" class="pdfbox" hidden></div>
   <div id="chordStrip" class="chordstrip" hidden></div>
+  <div id="tabBar" class="tabbar" hidden></div>
   <div id="scroller" class="scroller"><pre id="text"></pre></div>
   <nav id="songNav" class="songnav" aria-label="Canzone precedente e successiva" hidden></nav>
   <section id="ytBox" class="ytbox" aria-label="Video"></section>
@@ -150,6 +151,12 @@
       <button type="button" data-theme-set="light">Chiaro</button>
       <button type="button" data-theme-set="dark">Scuro</button>
     </div>
+    <h3>Il tuo ukulele</h3>
+    <div class="seg themeseg" role="group" aria-label="Corda di Sol dell'ukulele">
+      <button type="button" data-lowg="0">Sol acuto</button>
+      <button type="button" data-lowg="1">Sol basso (low G)</button>
+    </div>
+    <p class="muted">Con il Sol basso le tablature convertite dalla chitarra e quelle riditeggiate arrivano cinque semitoni più in giù.</p>
     <div class="buttons"><button id="menuImportSong" type="button">Importa canzone (da Ultimate Guitar…)</button></div>
     <h3>Sincronizzazione</h3>
     <div id="syncBox"></div>
@@ -179,10 +186,10 @@
 </div>
 
 <script src="compat.js?v=15a43e80"></script>
-<script src="reflow.js?v=f7422ccf"></script>
+<script src="reflow.js?v=2e2ccfec"></script>
 <script src="chords.js?v=ceea808e"></script>
 <script src="sections.js?v=bb41bba5"></script>
-<script src="tabs.js?v=ff1e8e60"></script>
-<script src="app.js?v=4d8c26a1"></script>
+<script src="tabs.js?v=005936c3"></script>
+<script src="app.js?v=86cefaac"></script>
 </body>
 </html>

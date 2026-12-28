@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-/* Verifica la trasposizione delle tablature (tabs.js) su tutte le canzoni.
+/* Verifica trasposizione e conversione ukulele <-> chitarra delle tablature
+   (tabs.js) su tutte le canzoni.
 
-   Uso: node tools/test_tabs.js [cartella] [-v]      (-v: elenca i blocchi non trasposti)
+   Uso: node tools/test_tabs.js [cartella] [-v]      (-v: elenca i blocchi non
+   trasposti e quelli non convertiti)
 
    Per ogni canzone e ogni trasposizione da -11 a +11 controlla che:
    - con 0 il testo sia identico;
@@ -13,6 +15,16 @@
      comuni, note insieme ancora insieme, accordi sopra la stessa nota;
    - i segni (x h p ~ ...) e il resto del testo non cambino;
    - un blocco non trasposto sia identico all'originale e abbia l'avviso.
+   E per ogni conversione (ukulele con Sol acuto, con Sol basso, chitarra), da -5
+   a +6 semitoni:
+   - blocchi per lo strumento scelto, per basso, ambigui o già scritti in due
+     versioni: identici all'originale (con 0) e mai convertiti;
+   - blocchi convertiti: ogni nota, riletta dal testo, è l'originale + n + le
+     ottave scritte nell'avviso; il numero di note alzate è quello dell'avviso;
+     le note tolte sono dichiarate, mai la più alta né una che definisce
+     l'accordo; corde giuste, tutte lunghe uguali, segni e battute conservati;
+   - blocchi non convertiti: identici, con l'avviso;
+   - uno slide, un bend o un vibrato su una corda a vuoto si contano a parte.
    Esce con codice 1 se trova errori. */
 'use strict';
 var fs = require('fs');
@@ -56,10 +68,137 @@ function openStrings(labels, isUke, lowG) {
 function digits(s) { return s.replace(/\D/g, ''); }
 function signs(s) { return s.replace(/[-0-9\s]/g, '').split('').sort().join(''); }
 
+// ---------- Conversione ----------
+var MODES = [{ id: 'uke', to: 'uke', lowG: false, labels: 'AECG', open: [69, 64, 60, 67] },
+  { id: 'uke Sol basso', to: 'uke', lowG: true, labels: 'AECG', open: [69, 64, 60, 55] },
+  { id: 'chitarra', to: 'guitar', lowG: false, labels: 'EBGDAE', open: [64, 59, 55, 50, 45, 40] }];
+var CONV = /^▸ convertita da (chitarra|guitalele|ukulele)(?:, (un'ottava|due ottave) (sopra|sotto))?(?:, (\d+) not[ae] alzat[ae] di un'(?:altra )?ottava)?(, accordi semplificati)?$/;
+function checkConversion(text, name, an, m, n) {
+  var res = Tabs.transpose(text, n, null, { to: m.to, lowG: m.lowG }), out = res.text.split('\n'), lowFile = /\blow[ -]?g\b/i.test(text);
+  var where = name + ' [' + m.id + (n ? ' ' + (n > 0 ? '+' : '') + n : '') + ']', raw = text.split('\n');
+  var c = conv[m.id] = conv[m.id] || {}, z = c[n ? 'trasposte' : 'zero'] = c[n ? 'trasposte' : 'zero'] || {};
+  function tally(k) { z[k] = (z[k] || 0) + 1; }
+  checks++;
+  if (!res.blocks.length) {
+    if (res.text !== text || (n && an.blocks.length)) fail('testo cambiato senza conversioni', where);
+    if (!n) an.blocks.forEach(function () { tally('dello strumento scelto o non toccati'); });
+    return;
+  }
+  if (res.blocks.length !== an.blocks.length) { fail('blocchi persi', where); return; }
+  var again = {}, still = {}; // still: righe rimaste identiche, dove sono le corde
+  Tabs.analyze(res.text).blocks.forEach(function (b) { again[b.rows[0].line + '/' + b.rows[0].start] = b; });
+  res.blocks.forEach(function (b) {
+    var w = where + ' riga ' + (b.line + 1), id = b.tuning && b.tuning.id;
+    checks++;
+    if (!b.to) {
+      if (!b.away) tally(b.twin ? 'gia\' scritti in due versioni' : 'dello strumento scelto o non toccati');
+      else {
+        tally('lasciati originali');
+        if (!n) kept[m.id + ' | ' + w + (b.harmonics ? ' armonici' : b.unclear ? ' cifre ambigue' : '')] = 1;
+        if (!out.some(function (l) { return /^⚠ tab per (chitarra|guitalele|ukulele), non convertita$/.test(l); })) fail('manca l\'avviso di non conversione', w);
+      }
+      if (n) return; // trasposti come sempre: controllati sopra
+      b.lines.forEach(function (l, i) { if (!res.spans[l]) (still[l] = still[l] || []).push([b.rows[i].at, b.rows[i].end]); });
+      b.rows.forEach(function (r) {
+        if (!out.some(function (l) { return l.indexOf(r.label + r.sep + r.body) !== -1 || l === raw[r.line]; })) fail('blocco non convertito ma cambiato', w, r.body);
+      });
+      return;
+    }
+    if (id === m.to || !id || id === 'bass' || b.twin || !b.away) fail('blocco da non convertire', w);
+    // avviso più vicino sopra il blocco (due blocchi affiancati: due avvisi)
+    var k = b.out[0].line - 1, said = [];
+    for (var up = 0; k >= 0 && up < 40 && !(said.length && !CONV.test(out[k])); k--, up++) if (CONV.test(out[k])) said.push(CONV.exec(out[k]));
+    var raised = b.notes.filter(function (x) { return x.out && b.up[x.unit.id]; }).length, dropped = b.notes.filter(function (x) { return !x.out; }).length;
+    if (!said.some(function (q) {
+      var oct = q[2] ? (/due/.test(q[2]) ? 2 : 1) * (q[3] === 'sopra' ? 1 : -1) : 0;
+      return oct === b.oct && Number(q[4] || 0) === raised && !!q[5] === dropped > 0;
+    })) fail('avviso di conversione sbagliato', w, JSON.stringify(said));
+    tally(raised && dropped ? 'con note alzate e accordi semplificati' : raised ? 'con note alzate' : dropped ? 'con accordi semplificati' : 'puliti');
+    tally('convertiti');
+    z.note = (z.note || 0) + b.notes.length; z.alzate = (z.alzate || 0) + raised; z.tolte = (z.tolte || 0) + dropped;
+    if (raised > Math.max(0.3 * b.notes.length, Math.min(2, b.notes.length / 3))) fail('troppe note alzate', w);
+    var labels = b.out.map(function (o) { return o.label.toUpperCase(); }).join(''), first = m.labels.indexOf(labels);
+    if (first < 0 || (labels !== m.labels && b.rows.length > 3)) fail('corde sbagliate', w, labels);
+    var open = m.open.map(function (p) { return m.to === 'uke' && p === 67 && lowFile ? 55 : p; }).slice(Math.max(0, first));
+    var src = b.rows[0].label ? b.rows.map(function (r) { return r.label; }) : b.rows.length === 4 ? ['A', 'E', 'C', 'G'] : ['E', 'B', 'G', 'D', 'A', 'E'];
+    var from = id === 'uke' ? openStrings(src, true, lowFile) : b.tuning.open;
+    if (id !== 'uke') { // la prima corda decide l'ottava, poi si scende
+      var o0 = openStrings(src, false), diff = o0[0] - from[0];
+      if (diff % 12 || o0.some(function (p, i) { return p - diff !== from[i]; })) fail('accordatura letta male', w, src.join(''));
+    }
+    b.out.forEach(function (o, i) {
+      var l = out[o.line] || '';
+      if (l.substr(o.start, o.body.length) !== o.body) fail('riga non trovata nel testo', w, o.body);
+      if (l.slice(0, o.start).replace(/\s+$/, '').slice(-o.label.length) !== o.label) fail('etichetta persa', w, l);
+      if (o.line !== b.out[0].line + i || o.start !== b.out[0].start || o.body.length !== b.out[0].body.length) fail('corde non allineate', w, l);
+    });
+    var cols = {}, last = null;
+    b.notes.forEach(function (x) {
+      if (!x.out) return;
+      checks++;
+      var o = b.out[x.out.s], l = out[o.line], q = /^\d+/.exec(l.slice(x.out.col + b.shift)), fr = String(x.out.fret);
+      if (!q || q[0].slice(0, fr.length) !== fr) { fail('tasto non trovato', w, l); return; }
+      if (open[x.out.s] + Number(fr) !== from[x.row] + x.fret + n + 12 * (b.oct + (b.up[x.unit.id] ? 1 : 0))) fail('nota convertita sbagliata', w, src[x.row] + x.fret + ' -> ' + o.label + fr);
+      if (cols[x.col] !== undefined && cols[x.col] !== x.out.col) fail('note insieme separate', w, l);
+      cols[x.col] = x.out.col;
+      if (last && x.col > last.col && x.out.col <= last.out.col) fail('ordine delle note cambiato', w, l);
+      last = x;
+      if (x.hot && !x.out.fret) z['slide, bend o vibrato a vuoto'] = (z['slide, bend o vibrato a vuoto'] || 0) + 1;
+      if (x.out.fret > 12) z['note oltre il tasto 12'] = (z['note oltre il tasto 12'] || 0) + 1;
+    });
+    b.groups.forEach(function (g) {
+      var lost = g.notes.filter(function (x) { return !x.out; }), strings = {};
+      g.notes.forEach(function (x) { if (x.out) { if (strings[x.out.s]) fail('due note sulla stessa corda', w); strings[x.out.s] = 1; } });
+      if (!lost.length) return;
+      var pitch = g.notes.map(function (x) { return from[x.row] + x.fret; }), top = Math.max.apply(null, pitch), has = {}, had = {};
+      g.notes.forEach(function (x, i) { had[pitch[i] % 12] = 1; if (x.out) has[pitch[i] % 12] = 1; });
+      if (!g.notes.some(function (x, i) { return x.out && pitch[i] === top; })) fail('tolta la nota più alta', w);
+      lost.forEach(function (x) {
+        var p = (from[x.row] + x.fret) % 12;
+        // via i raddoppi; altrimenti la quinta, o qualcosa di un accordo con più di 4 note diverse
+        if (!has[p] && !(had[(p + 5) % 12] && (had[(p + 8) % 12] || had[(p + 9) % 12])) && Object.keys(had).length < 5) fail('tolta una nota che definisce l\'accordo', w, pitch.join(' ') + ' - ' + (from[x.row] + x.fret));
+      });
+    });
+    // segni: gli stessi, senza quelli delle note tolte e senza le x in più
+    var gone = b.units.filter(function (u) { return !u.notes[0].out; }).map(function (u) { return u.syms.map(function (x) { return x.text; }).join(''); }).join('');
+    function clean(t) { return signs(t.replace(/[|:+!IxX\u00ad]/g, '')); }
+    var a = clean(b.rows.map(function (r) { return r.body; }).join('')), z1 = clean(b.out.map(function (o) { return o.body; }).join('') + gone);
+    if (a !== z1) fail('segni persi nella conversione', w, a + ' -> ' + z1);
+    var bars = barsInCommon(b.rows.map(function (r) { return pad(r.start, r.body); })), after = barsInCommon(b.out.map(function (o) { return o.body; }));
+    if (after < bars) fail('battute perse', w, bars + ' -> ' + after);
+    var r = again[b.out[0].line + '/' + b.out[0].start];
+    if (!r) { fail('blocco convertito non riconosciuto', w, b.out.map(function (o) { return o.body; }).join('\n')); return; }
+    var a1 = b.notes.filter(function (x) { return x.out; }).map(function (x) { return x.out.col + b.shift + ':' + (open[x.out.s] + x.out.fret); }).sort().join(' ');
+    var a2 = r.notes.map(function (x) { return x.col + ':' + (open[x.row] + x.fret); }).sort().join(' ');
+    if (a1 !== a2) fail('convertito, riletto in modo diverso', w, a1 + '\n' + a2 + '\n' + b.out.map(function (o) { return o.body; }).join('\n'));
+    // accordi scritti proprio sopra una nota
+    var above = b.line - 1, oa = b.out[0].line - 1;
+    if (above >= 0 && Reflow.classify(an.lines[above]) === 'chord' && !res.spans[oa]) {
+      while (oa > 0 && Tabs.isNotice(out[oa])) oa--;
+      var at = 0, re = /\S+/g, mm, nw = (out[oa] || '').match(/\S+/g) || [], i = 0;
+      out[oa] = Reflow.expandTabs(out[oa] || '');
+      while ((mm = re.exec(an.lines[above]))) {
+        at = out[oa].indexOf(nw[i], at);
+        if (cols[mm.index] !== undefined) { checks++; if (Math.abs(at - cols[mm.index] - b.shift) > 1) fail('accordo non più sopra la nota convertita', w, an.lines[above] + '\n' + out[oa]); }
+        at += (nw[i++] || '').length;
+      }
+    }
+  });
+  Object.keys(still).forEach(function (l) {
+    out[l] = Reflow.expandTabs(out[l]);
+    res.spans[l] = still[l].sort(function (p, q) { return p[0] - q[0]; });
+  });
+  res.text = out.join('\n');
+  var s1 = stripOld(an).split('\n'), s2 = stripTabs(res).split('\n'), d0 = 0;
+  while (d0 < s1.length && s1[d0] === s2[d0]) d0++;
+  if (d0 < s1.length || s2.length > s1.length) fail('testo fuori dalle tablature convertite cambiato', where, s1[d0] + ' -> ' + s2[d0]);
+}
+
 // ---------- Tutte le canzoni ----------
 var allFiles = walk(root).sort(), files = part ? allFiles.filter(function (_, i) { var p = part.slice(8).split('/'); return i % p[1] === +p[0]; }) : [], how = {}, perN = {}, songs = 0, blocksTotal = 0, notesTotal = 0, why = {}, listed = {}, slow = 0, slowFile = '';
 var KINDS = ['simple', 'refret', 'octave', 'none'];
 KINDS.forEach(function (k) { how[k] = 0; });
+var conv = {}, kept = {};
 files.forEach(function (f) {
   var text = fs.readFileSync(f, 'utf8'), name = path.relative(root, f);
   var lowG = /\blow[ -]?g\b/i.test(text);
@@ -185,6 +324,7 @@ files.forEach(function (f) {
     var rest = out.filter(function (l) { return !Tabs.isNotice(l); });
     if (stripTabs(res, rest.length ? res.text : '') !== stripOld(an)) fail('testo fuori dalle tablature cambiato', where);
   }
+  MODES.forEach(function (m) { for (var n = -5; n <= 6; n++) checkConversion(text, name, an, m, n); });
 });
 function pad(start, body) { return new Array(start + 1).join('\u0001') + body; }
 function barsInCommon(rows) {
@@ -211,7 +351,7 @@ function stripOld(an) {
 }
 
 // Il lavoro è diviso tra più processi: ognuno fa una parte dei file e stampa i conteggi
-var sums = { how: how, perN: perN, why: why, listed: listed };
+var sums = { how: how, perN: perN, why: why, listed: listed, conv: conv, kept: kept };
 if (part) {
   process.stdout.write(JSON.stringify({ sums: sums, songs: songs, blocks: blocksTotal, notes: notesTotal, checks: checks, slow: slow, slowFile: slowFile, errors: errors }));
   return;
@@ -230,12 +370,47 @@ eq(T(['A|-12h10-10-|'], -1), 'A|-11h9--9--|', '10 -> 9 lascia le colonne');
 eq(T(['A|-777-|'], 2), 'A|-999-|', 'terzina attaccata');
 eq(T(['A|-777-|'], 3), 'A|-10-10-10|', 'terzina a due cifre');
 eq(T(['A|-00-|'], 1), 'A|-1-1-|', '00 non diventa 11');
-eq(T(['A|-0-2-|', 'E|-----|', 'C|-----|', 'G|-----|'], -1), ['A|---1-|', 'E|-----|', 'C|-----|', 'G|-1---|'].join('\n'), 'riditeggiatura');
+eq(T(['A|-0-2-|', 'E|-----|', 'C|-----|', 'G|-----|'], -1), ['A|---1-|', 'E|-4---|', 'C|-----|', 'G|-----|'].join('\n'), 'riditeggiatura');
 eq(T(['A|-0-|'], -3), ['A|---|', 'E|-2-|'].join('\n'), 'corda aggiunta');
 eq(T(['C|-0-2-|'], -1).split('\n')[0], '▲ tab un\'ottava sopra', 'ottava dichiarata');
 eq(T(['Harmonics', 'A|-12-|'], 2), ['Harmonics', '⚠ tab non trasposta', 'A|-12-|'].join('\n'), 'armonici');
 eq(T(['A|-<12>-|'], 2), ['⚠ tab non trasposta', 'A|-<12>-|'].join('\n'), 'armonici <12>');
 eq(T(['Gadd9: 2232', '-------------', 'tel 0-1'], 2), ['Gadd9: 2232', '-------------', 'tel 0-1'].join('\n'), 'diteggiature e separatori');
+
+// slide, bend e vibrato: mai su una corda a vuoto, se c'è un altro modo
+eq(T(['A|-3-5~-|', 'E|------|', 'C|------|', 'G|------|'], -5), ['A|------|', 'E|-3-5~-|', 'C|------|', 'G|------|'].join('\n').replace(/------\|/g, '------|'), 'il vibrato non finisce a vuoto');
+function C(lines, to, n, lowG) { return Tabs.transpose(lines.join('\n'), n || 0, null, { to: to, lowG: lowG }).text.split('\n'); }
+var RIFF = ['E|------------------|---------------|-----------------|---------------|',
+  'B|------------------|---------------|-----------------|---------------|',
+  'G|-------0-2-0------|-0-5-3-----0---|--------1-0------|---2-0-----2---|',
+  'D|-0-0-3-------3----|---------------|----0-3-----3----|-2-------------|',
+  'A|---------------3--|---------------|1-1-----------0--|---------------|',
+  'E|------------------|---------------|-----------------|---------------|'];
+eq(C(RIFF, 'uke').join('\n'), ['▸ convertita da chitarra, un\'ottava sopra, 3 note alzate di un\'altra ottava',
+  'A|---------0--------|---3-1---------|1-1-----------0--|---0-------0---|',
+  'E|-----1-3---3-1----|-3---------3---|------1-4-3-1----|-0---3---------|',
+  'C|-2-2-----------0--|---------------|----2------------|---------------|',
+  'G|------------------|---------------|-----------------|---------------|'].join('\n'), 'riff da chitarra a ukulele');
+eq(C(RIFF, 'guitar').join('\n'), RIFF.join('\n'), 'gia\' per chitarra');
+eq(C(['A|-0-3-|', 'E|-----|', 'C|-----|', 'G|-----|'], 'guitar').join('\n'), ['▸ convertita da ukulele', 'e|-5-8-|', 'B|-----|', 'G|-----|', 'D|-----|', 'A|-----|', 'E|-----|'].join('\n'), 'da ukulele a chitarra');
+eq(C(['G|-0-2-|', 'D|-----|', 'A|-----|', 'E|-----|'], 'uke').join('\n'), ['G|-0-2-|', 'D|-----|', 'A|-----|', 'E|-----|'].join('\n'), 'il basso resta com\'e\'');
+// due versioni scritte a mano, in tonalità diverse: nessuna si converte
+var BOTH = ['Riff uke', 'A|-7-4---4------|', 'E|-----7---7-4--|', 'C|--------------|', 'G|--------------|', '', 'Riff guitar',
+  'e|-12-9----9------|', 'B|------12---12-9-|', 'G|---------------|', 'D|---------------|'];
+['uke', 'guitar'].forEach(function (to) { eq(C(BOTH, to).join('\n'), BOTH.join('\n'), 'due versioni gia\' scritte'); });
+// blocchi affiancati: le corde in più stanno accanto a quelle dell'altro blocco
+eq(C(['A|-0-|   e|-0-1-3-|', 'E|---|   B|-------|', 'C|---|   G|-------|', 'G|---|   D|-------|', '         A|-------|', '         E|-------|'], 'guitar').join('\n'),
+  ['▸ convertita da ukulele', 'e|-5-|   e|-0-1-3-|', 'B|---|   B|-------|', 'G|---|   G|-------|', 'D|---|   D|-------|', 'A|---|   A|-------|', 'E|---|   E|-------|'].join('\n'), 'blocchi affiancati');
+// difetti noti della trasposizione
+function song(name) { var f = path.join(__dirname, '..', 'songs', name + '.txt'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; }
+var straw = song('Beatles - Strawberry fields forever (C)'), monkeys = song('Arctic Monkeys - Do I wanna know');
+if (straw) { checks++; if (Tabs.transpose(straw, -2).text.indexOf('\nA---6-5-') < 0) fail('Strawberry fields -2: 7 5 deve restare sulla corda di La', 'esempio'); }
+if (monkeys) {
+  checks += 2;
+  var mk = Tabs.transpose(monkeys, -3).text;
+  if (mk.indexOf('\nG|------0--------2/4-2~-----0-2/4--2~---/4-------|') < 0) fail('Do I wanna know -3: lo slide finale va al tasto 4 della corda di Sol', 'esempio');
+  if (/[\/\\]0(?!\d)|(?:^|[^\d])0~/m.test(mk.replace(/^(?![A-Ga-g]\|).*$/gm, ''))) fail('Do I wanna know -3: slide o vibrato a vuoto', 'esempio');
+}
 
 var workers = Math.min(8, Math.max(1, os.cpus().length)), left = workers;
 for (var w0 = 0; w0 < workers; w0++) {
@@ -264,6 +439,14 @@ function report() {
   for (var q = -11; q <= 11; q++) if (q && perN[q]) {
     console.log('  ' + (q > 0 ? '+' : '') + q + ': ' + KINDS.map(function (k) { return perN[q][k]; }).join(' / '));
   }
+  MODES.forEach(function (m) {
+    var c = conv[m.id] || {};
+    console.log('Conversione per ' + m.id + ':');
+    ['zero', 'trasposte'].forEach(function (k) {
+      if (c[k]) console.log('  ' + (k === 'zero' ? 'tonalità originale' : 'da -5 a +6') + ': ' + Object.keys(c[k]).sort().map(function (q) { return q + ' ' + c[k][q]; }).join(', '));
+    });
+  });
+  if (verbose) Object.keys(kept).sort().forEach(function (k) { console.log('  non convertito: ' + k); });
   console.log('Più lenta: ' + slow + ' ms (' + slowFile + ')');
   if (verbose) Object.keys(listed).sort().forEach(function (k) { console.log('  ' + listed[k] + 'x ' + k); });
   var kinds = {};

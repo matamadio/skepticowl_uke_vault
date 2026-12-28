@@ -24,7 +24,7 @@ build sulla cartella vera.
 | `songs/`, `songs.json`, `songs-history.json`, `canzonieri/`, `canzonieri.json` | **Generati** dal build: non modificarli a mano |
 | `reflow.js`, `tools/test_reflow.js` | Modalità *A capo* e il suo test su tutte le canzoni (`node tools/test_reflow.js`, gira anche su GitHub a ogni modifica) |
 | `sections.js`, `tools/test_sections.js` | Nomi delle sezioni (`[Chorus]`, `Intro:`…) da colorare e il suo test su tutte le canzoni (`node tools/test_sections.js`; `-v` elenca le etichette per frequenza) |
-| `tabs.js`, `tools/test_tabs.js` | Trasposizione delle tablature e il suo test su tutte le canzoni, da -11 a +11 (`node tools/test_tabs.js`; `-v` elenca i blocchi non trasposti) |
+| `tabs.js`, `tools/test_tabs.js` | Trasposizione delle tablature e conversione fra ukulele e chitarra, con il test su tutte le canzoni: trasposizione da -11 a +11, conversione nei due versi (e con il Sol basso) da -5 a +6 (`node tools/test_tabs.js`; `-v` elenca i blocchi non trasposti e non convertiti) |
 | `tools/Aggiorna sito.bat`, `tools/aggiorna.bat` | Aggiornamento con un doppio clic dalla cartella Uke |
 | `vendor/pdfjs/` | PDF.js (Mozilla, licenza Apache 2.0) per mostrare gli spartiti PDF nella pagina |
 | `tools/esempi/` | Txt di prova (tab, accordi allineati, cp1252, UTF-16, righe lunghe) |
@@ -295,7 +295,8 @@ controllare) e le canzoni senza accordi riconosciuti.
   - *A capo* (predefinita su telefono): il testo va a capo alla larghezza
     dello schermo, ma **ogni accordo resta sopra la stessa lettera**: la riga
     degli accordi e quella del testo vanno a capo insieme, nello stesso punto;
-    le tablature vanno a capo tutte le corde insieme (meglio su una battuta).
+    le tablature vanno a capo tutte le corde insieme (meglio su una battuta);
+    una tablatura in coda a un verso, se non ci sta, scende sotto il verso.
     A−/A+ cambiano il carattere e il testo si ridispone. Le poche righe senza
     un punto dove spezzare (link, `*****`, parole lunghissime) sporgono.
   - *Adatta*: riduce il carattere finché la riga più lunga entra nello
@@ -311,8 +312,10 @@ controllare) e le canzoni senza accordi riconosciuti.
     comandi compaiono anche nelle canzoni che hanno solo tablature). Per ogni
     blocco si prova, nell'ordine:
     1. spostare tutti i tasti sulla stessa corda;
-    2. suonare le stesse note su altre corde, con pochi salti di mano; se il
-       blocco ha solo alcune corde dell'ukulele, si aggiunge la riga che manca;
+    2. suonare le stesse note su altre corde: mano ferma il più possibile,
+       corda originale quando si può, tasti entro il 12, niente slide, bend o
+       vibrato su una corda a vuoto (se c'è un'altra possibilità); se il blocco
+       ha solo alcune corde dell'ukulele, si aggiunge la riga che manca;
     3. spostare tutto il blocco di un'ottava: sopra compare
        `▲ tab un'ottava sopra` o `▼ tab un'ottava sotto`;
     4. altrimenti il blocco resta com'è, nella tonalità originale, con
@@ -321,7 +324,8 @@ controllare) e le canzoni senza accordi riconosciuti.
     Le corde restano allineate, con battute e accordi sopra le stesse note.
     L'accordatura si legge dalle etichette (`A E C G`, `e B G D A E`,
     `G D A E`…); senza etichette 4 righe sono un ukulele e 6 una chitarra. Il
-    Sol dell'ukulele è acuto, a meno che nel file ci sia scritto `low G`. Se le
+    Sol dell'ukulele è acuto, a meno che nel file ci sia scritto `low G` o che
+    nel menu sia scelto *Sol basso* (vedi sotto). Se le
     etichette non corrispondono a un'accordatura nota (es. `E A C G`) i tasti si
     spostano solo sulla stessa corda. Non si traspongono gli armonici e le cifre
     attaccate che si possono leggere in più modi. I tasti arrivano al massimo al
@@ -329,7 +333,32 @@ controllare) e le canzoni senza accordi riconosciuti.
     blocco). I file non cambiano: la trasposizione è solo sullo schermo.
   - **Ukulele / Chitarra**: il riquadro all'inizio della striscia dei diagrammi
     (o il tasto `G`) passa dai diagrammi per ukulele (GCEA) a quelli per
-    chitarra (EADGBE). La scelta vale per tutte le canzoni.
+    chitarra (EADGBE), e **converte anche le tablature**. La scelta vale per
+    tutte le canzoni.
+  - **Tablature convertite**: i blocchi scritti per l'altro strumento si
+    riscrivono per quello scelto, nella stessa tonalità, con le sue corde; quelli
+    già giusti restano identici al file. I file non cambiano.
+    - Sopra ogni blocco convertito c'è un avviso, per esempio `▸ convertita da
+      chitarra, un'ottava sopra, 4 note alzate di un'altra ottava, accordi
+      semplificati`. Un tocco sull'avviso, o *Vedi originale* sopra il testo,
+      mostra la tablatura del file; la scelta è ricordata per ogni canzone.
+    - *Da chitarra a ukulele*: tutto il blocco sale di una o più ottave, le
+      stesse per tutta la canzone se possibile. Le poche note ancora troppo
+      basse salgono di un'altra ottava; gli accordi con più di 4 note ne tengono
+      al massimo 4: la più alta e quelle che definiscono l'accordo.
+    - *Da ukulele a chitarra*: stesse altezze. Le note che cadrebbero sulla
+      stessa corda, o fuori portata della mano, si tolgono (*accordi
+      semplificati*).
+    - Se il file ha già il passaggio per tutti e due gli strumenti (stesse note,
+      anche in un'altra ottava o tonalità, o titoli come `UKE:` / `Guitar:`),
+      vale quello scritto a mano e il gemello non si converte.
+    - Restano come sono il basso e le accordature non riconosciute, senza
+      avviso; armonici e passaggi non suonabili, con l'avviso `⚠ tab per
+      chitarra, non convertita`.
+    - Con ♭ / ♯ si passa sempre dall'originale al risultato in una volta sola.
+  - **Sol acuto / Sol basso (low G)**, nel menu: dice com'è accordato il tuo
+    ukulele. Vale per le tablature convertite e per quelle riditeggiate dalla
+    trasposizione. Predefinito: Sol acuto.
   - Gli accordi dentro il testo sono in grassetto colorato (stesse regole del
     riconoscimento, l'allineamento resta identico).
   - I **nomi delle sezioni** (`[Intro]`, `[Verse 2]`, `Chorus:`, `(Rit.)`,

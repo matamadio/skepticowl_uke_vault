@@ -1002,6 +1002,7 @@
     updateViewerStar();
     showMessage('Caricamento…');
     $('chordStrip').hidden = true;
+    $('tabBar').hidden = true;
     currentText = '';
     updateTransposeUi();
     renderVideo(s);
@@ -1090,7 +1091,7 @@
   var NOISE_RE = /^(?:x\d+|\d+x|[-|\/.:%*]+|\(?x?\d+\)?|n\.?c\.?|\d{4})$/i;
   var ITA_RE = /^(Do|Re|Mi|Fa|Sol|La|Si|DO|RE|MI|FA|SOL|LA|SI)/;
   // plain: restituisce testo semplice (trasposto) invece di HTML.
-  // tabs (facoltativo, da Tabs.transpose): tabs.spans[riga] = pezzi di riga che
+  // tabs (facoltativo, da Tabs.transpose; notice: righe di avvisi andati a capo): tabs.spans[riga] = pezzi di riga che
   // sono corde di una tablatura (l'etichetta "A|" non è un accordo);
   // tabs.done[riga] = accordi già trasposti, vanno solo messi in grassetto.
   function markChords(text, chords, shift, plain, tabs) {
@@ -1098,12 +1099,15 @@
     if (!chords.length && !tabs) return esc(text);
     var set = chordSet(chords), shown = shift && tabs ? chordSet(shiftAll(chords, shift)) : set;
     return text.split('\n').map(function (line, i) {
-      if (tabs && Tabs.isNotice(line)) return plain ? line : noticeHtml(line);
+      if (tabs && (Tabs.isNotice(line) || (tabs.notice && tabs.notice[i]))) return plain ? line : noticeHtml(line, tabs.notice && tabs.notice[i]);
       var spans = tabs && tabs.spans[i], done = tabs && tabs.done[i];
       return markLine(line, done ? shown : set, done ? 0 : shift, plain, spans).join('');
     }).join('\n');
   }
-  function noticeHtml(line) { return '<span class="tabnote">' + escapeHtml(line) + '</span>'; }
+  function noticeHtml(line, whole) {
+    var conv = (whole || line).charAt(0) === '\u25b8'; // convertita: un tocco mostra l'originale
+    return '<span class="tabnote"' + (conv ? ' data-conv title="Tocca per vedere l\'originale"' : '') + '>' + escapeHtml(line) + '</span>';
+  }
   // Nomi delle sezioni ([Intro], Chorus:) in un altro colore (sections.js)
   function findSections(text) { return text.split('\n').map(Sections.find); }
   function paintSections(html, found) {
@@ -1197,23 +1201,66 @@
     if (tabCache.text !== currentText) tabCache = { text: currentText, has: Tabs.hasTabs(currentText) };
     return tabCache.has;
   }
-  function transposedTabs(shift) {
-    if (!shift || !songHasTabs()) return null;
-    if (tabCache.shift !== shift || tabCache.id !== current.id) {
+  // Tablature per l'altro strumento: si convertono, a meno che per questa
+  // canzone si sia scelto di vedere l'originale
+  function instrument() { return setting('instrument', 'uke') === 'guitar' ? 'guitar' : 'uke'; }
+  function showsOriginal() { return !!(current && (setting('tabOrig', {}) || {})[current.id]); }
+  function setOriginal(on) {
+    if (!current) return;
+    var map = Object.assign({}, setting('tabOrig', {}));
+    if (on) map[current.id] = 1; else delete map[current.id];
+    setSetting('tabOrig', map);
+    showSongText();
+  }
+  // -> risultato di Tabs.transpose, o null se il testo resta quello del file
+  function shownTabs(shift) {
+    if (!songHasTabs()) return null;
+    var to = showsOriginal() ? '' : instrument(), low = !!setting('lowG', false);
+    if (!shift && !to) return null;
+    var key = [current.id, shift, to, low].join('|');
+    if (tabCache.key !== key) {
       var set = chordSet(current.chords || []);
-      tabCache.shift = shift;
-      tabCache.id = current.id;
+      tabCache.key = key;
       tabCache.result = Tabs.transpose(currentText, shift, function (line, spans) {
         return markLine(line, set, shift, true, spans).filter(function (_, k) { return k % 2 === 0; });
-      });
+      }, { to: to, lowG: low });
+      if (!tabCache.result.blocks.length) tabCache.result = null;
     }
     return tabCache.result;
   }
+  // Barra sotto i diagrammi: da che strumento viene la tablatura, e il
+  // pulsante per passare dall'originale alla versione convertita
+  function renderTabBar() {
+    var bar = $('tabBar'), inst = instrument(), from = '', orig = showsOriginal();
+    if (songHasTabs()) {
+      if (tabCache.inst !== inst) { tabCache.inst = inst; tabCache.from = Tabs.writtenFor(currentText, inst); }
+      from = tabCache.from;
+    }
+    var tabs = !orig && from ? shownTabs(getShift()) : null;
+    // nessun blocco convertito (tutti con l'avviso): niente da scegliere
+    if (from && !orig && !(tabs && tabs.blocks.some(function (b) { return b.to; }))) from = '';
+    var alone = $('chordStrip').hidden && songHasTabs() && (from || !(current.chords || []).length);
+    bar.hidden = !from && !alone;
+    if (bar.hidden) return;
+    var name = inst === 'guitar' ? 'chitarra' : 'ukulele';
+    bar.innerHTML = (alone ? '<button type="button" data-inst title="Cambia strumento (G)">' + (inst === 'guitar' ? 'Chitarra' : 'Ukulele') + ' &#8644;</button>' : '') +
+      (from ? '<span>' + (orig ? 'Tab originale per ' + from : 'Tab per ' + from + ', convertita per ' + name) + '</span>' +
+        '<button type="button" data-orig>' + (orig ? 'Converti per ' + name : 'Vedi originale') + '</button>' : '');
+  }
+  $('tabBar').addEventListener('click', function (e) {
+    if (e.target.closest('[data-inst]')) toggleInstrument();
+    else if (e.target.closest('[data-orig]')) setOriginal(!showsOriginal());
+  });
+  // anche l'avviso sopra un blocco convertito riporta all'originale
+  els.text.addEventListener('click', function (e) {
+    if (e.target.closest('[data-conv]')) setOriginal(true);
+  });
   // (ri)disegna testo e diagrammi della canzone aperta
   function showSongText() {
     if (!current) return;
     updateTransposeUi();
     renderChords();
+    renderTabBar();
     applyLayout(true);
   }
   // Testo nel <pre>: trasposizione (tablature, poi accordi) -> (A capo: tab in
@@ -1223,19 +1270,23 @@
     if (!current || !currentText) return;
     var chords = current.chords || [], shift = getShift(), html;
     var docH = document.documentElement.scrollHeight, ratio = docH ? window.scrollY / docH : 0;
-    var tabs = transposedTabs(shift), text = tabs ? tabs.text : currentText;
+    var tabs = shownTabs(shift), text = tabs ? tabs.text : currentText;
     if (W) {
       var plain = markChords(Reflow.expandTabs(text), chords, shift, true, tabs);
       var shown = shift ? shiftAll(chords, shift) : chords;
       var from = {}, wrapped = Reflow.reflow(plain, W, from);
-      html = markChords(wrapped, shown, 0, false, tabs && { spans: {}, done: {} });
+      // un avviso lungo va a capo: vale come avviso anche la sua seconda riga
+      var orig = plain.split('\n'), notice = {};
+      if (tabs) from.src.forEach(function (a, i) { if (a && Tabs.isNotice(orig[a[0]])) notice[i] = orig[a[0]]; });
+      html = markChords(wrapped, shown, 0, false, tabs && { spans: {}, done: {}, notice: notice });
       // le etichette si cercano prima di andare a capo: un verso spezzato può cominciare con "solo"
       if (window.Sections) html = paintSections(html, Sections.mapWrapped(findSections(plain), wrapped.split('\n'), from.src));
     } else {
       html = markChords(text, chords, shift, false, tabs);
       if (window.Sections) html = paintSections(html, findSections(markChords(text, chords, shift, true, tabs)));
     }
-    maxCols = columns(text); // una tablatura trasposta può essere più larga
+    // una tablatura trasposta può essere più larga; gli avvisi vanno a capo da soli
+    maxCols = columns(tabs ? text.split('\n').filter(function (l) { return !Tabs.isNotice(l); }).join('\n') : text);
     els.text.className = '';
     els.text.innerHTML = html;
     renderedW = W || null;
@@ -1248,14 +1299,15 @@
     var next = setting('instrument', 'uke') === 'guitar' ? 'uke' : 'guitar';
     setSetting('instrument', next);
     var x = $('chordStrip').scrollLeft;
-    renderChords();
+    showSongText();
     $('chordStrip').scrollLeft = x;
-    toast('Diagrammi per ' + (next === 'guitar' ? 'chitarra' : 'ukulele'));
+    toast((songHasTabs() ? 'Diagrammi e tablature per ' : 'Diagrammi per ') + (next === 'guitar' ? 'chitarra' : 'ukulele'));
   }
 
   function toggleChords() {
     setSetting('showChords', !setting('showChords', true));
     renderChords();
+    renderTabBar();
   }
   $('chordsBtn').addEventListener('click', toggleChords);
   $('chordStrip').addEventListener('click', function (e) {
@@ -1677,6 +1729,16 @@
     setTheme(next);
     toast('Tema ' + THEME_NAME[next]);
   });
+  // Sol acuto o basso: conta per le tablature convertite e riditeggiate
+  function updateLowG() {
+    document.querySelectorAll('[data-lowg]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String((b.getAttribute('data-lowg') === '1') === !!setting('lowG', false)));
+    });
+  }
+  document.querySelectorAll('[data-lowg]').forEach(function (b) {
+    b.addEventListener('click', function () { setSetting('lowG', b.getAttribute('data-lowg') === '1'); updateLowG(); });
+  });
+  updateLowG();
   document.querySelectorAll('[data-theme-set]').forEach(function (b) {
     b.addEventListener('click', function () { setTheme(b.getAttribute('data-theme-set')); });
   });

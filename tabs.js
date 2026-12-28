@@ -1,12 +1,20 @@
-/* Trasposizione delle tablature ASCII: solo testo, niente DOM.
+/* Trasposizione e conversione (ukulele <-> chitarra) delle tablature ASCII:
+   solo testo, niente DOM.
 
-   Tabs.transpose(testo, n) sposta di n semitoni ogni blocco di tablatura:
+   Tabs.transpose(testo, n, pezzi, { to, lowG }) sposta di n semitoni ogni
+   blocco di tablatura:
    1. tutti i tasti + n sulla stessa corda, se restano suonabili;
    2. altrimenti stesse altezze su altre corde (programmazione dinamica: pochi
       salti di mano, poca estensione, note legate sulla stessa corda; per
       l'ukulele, se serve, si aggiunge la riga di una corda che manca);
    3. altrimenti tutto il blocco un'ottava sopra o sotto, con un avviso;
    4. altrimenti il blocco resta com'è, con un avviso.
+   Uno slide, un bend o un vibrato non finiscono su una corda a vuoto, se c'è
+   un altro modo.
+   Con to = 'uke' o 'guitar' i blocchi per l'altro strumento si riscrivono per
+   quello scelto, in un solo passaggio con la trasposizione (vedi convert), a
+   meno che nel file ci sia già lo stesso passaggio per lo strumento scelto.
+   lowG: l'ukulele di chi legge ha il Sol basso.
    Quando un numero prende una cifra in più mangia un trattino; se non c'è
    posto si allarga la stessa colonna in tutte le corde e nelle righe di
    accordi o testo attaccate al blocco. */
@@ -28,7 +36,7 @@
   ];
   var MAXFRET = { uke: 15, guitar: 19, bass: 19 };
   var NOTE_UP = '▲ tab un\'ottava sopra', NOTE_DOWN = '▼ tab un\'ottava sotto', NOTE_NO = '⚠ tab non trasposta';
-  var NOTICE = /^(?:▲ tab un'ottava sopra|▼ tab un'ottava sotto|⚠ tab non trasposta)$/;
+  var NOTICE = /^(?:▲ tab un'ottava sopra|▼ tab un'ottava sotto|⚠ tab non trasposta|⚠ tab per (?:chitarra|guitalele|ukulele), non convertita|▸ convertita da (?:chitarra|guitalele|ukulele)(?:, .*)?)$/;
 
   function pc(label) {
     return (PC[label.charAt(0).toLowerCase()] + (label.charAt(1) === '#' ? 1 : label.charAt(1) === 'b' ? 11 : 0)) % 12;
@@ -57,7 +65,7 @@
   // Un segmento è il pezzo di riga di una corda: "A|--3-2--|", anche in coda a
   // un verso ("I don't know A|-2-0-|") o accanto a un'altra tablatura.
   var BODY = '[-|:+*!0-9fhpbrstvkxXHPBRSTV~\\/\\\\().^<>=_,½\\u00ad]';
-  var SEG = new RegExp('(^|[a-z]\\d(?=---)|[\\s(]|x(?=[A-G]\\|))(?:([A-Ga-g][#b]?)( ?)(?=[-|:+!]))?((?:[-|:+!0-9]|I(?=-))(?:' + BODY + '| (?=[-|]|\\d\\d?(?:-| \\d\\d?-)))*)', 'g');
+  var SEG = new RegExp('(^|[a-z]\\d(?=---)|[\\s(]|x(?=[A-Ga-g]\\|))(?:([A-Ga-g][#b]?)( ?)(?=[-|:+!]))?((?:[-|:+!0-9]|I(?=-))(?:' + BODY + '| (?=[-|]|\\d\\d?(?:-| \\d\\d?-)))*)', 'g');
   function count(s, re) { return (s.match(re) || []).length; }
 
   function segments(line) {
@@ -275,6 +283,14 @@
       }
     });
     block.groups = groups;
+    // slide, bend, vibrato...: queste note non possono stare su una corda a vuoto
+    block.units.forEach(function (u) {
+      function syms(a, b) { return u.syms.filter(function (s) { return s.col >= a && s.col < b; }).map(function (s) { return s.text; }).join(''); }
+      u.notes.forEach(function (n, k) {
+        var p = u.notes[k - 1], q = u.notes[k + 1];
+        n.hot = n.fret > 0 && (/[\/\\^sSrRbBhHtT]/.test(syms(p ? p.col + p.w : 0, n.col)) || /[\/\\^~sSbBvV]/.test(syms(n.col + n.w, q ? q.col : Infinity)));
+      });
+    });
     return block;
   }
 
@@ -317,26 +333,87 @@
     var top = Math.max.apply(null, block.notes.map(function (n) { return n.fret; }));
     return Math.max(MAXFRET[block.tuning ? block.tuning.id : 'uke'], top);
   }
-  function simple(block, d) {
-    var max = maxFret(block);
-    if (!block.notes.every(function (n) { return n.fret + d >= 0 && n.fret + d <= max; })) return null;
-    return block.units.map(function (u) { return u.row; });
+  // Tutti i tasti + d sulla stessa corda; soft: accetta uno slide o un vibrato a vuoto
+  function simple(block, d, soft) {
+    var max = maxFret(block), top = 0;
+    if (!block.notes.every(function (n) {
+      var f = n.fret + d;
+      if (f > top) top = f;
+      return f >= 0 && f <= max && (f || soft || !n.hot);
+    })) return null;
+    var put = block.units.map(function (u) { return u.row; });
+    put.top = top;
+    put.high = top > 12 && top > maxFretUsed(block); // più in alto del tasto 12: meglio altre corde
+    return put;
+  }
+  function maxFretUsed(block) { return Math.max.apply(null, block.notes.map(function (n) { return n.fret; })); }
+
+  /* Quali note si possono togliere da un accordo: mai la più alta, mai una nota
+     che lo definisce. notes = [{ p: altezza, top: altezza originale }], put =
+     corda o -1 (tolta). Restituisce il costo, o -1 se la scelta non va bene. */
+  function dropCost(notes, put) {
+    var kept = {}, count = 0, all = {}, bass = 999, hi = -1, hiAt = 0, i, cost = 0;
+    notes.forEach(function (n, k) {
+      all[n.p % 12] = 1;
+      if (n.src < bass) bass = n.src;
+      if (n.src > hi) { hi = n.src; hiAt = k; }
+      if (put[k] >= 0) { kept[n.p % 12] = 1; count++; }
+    });
+    if (put[hiAt] < 0) return -1;
+    var pcs = Object.keys(all).map(Number), kinds = pcs.length, root = 0, best = -1;
+    if (Object.keys(kept).length < kinds) {
+      pcs.forEach(function (r) {
+        function has(x) { return all[(r + x) % 12] ? 1 : 0; }
+        var v = 3 * (has(4) || has(3)) + 2 * has(7) + (has(10) || has(11)) + ((bass - r) % 12 ? 0 : 1);
+        if (v > best) { best = v; root = r; }
+      });
+      for (i = 0; i < kinds; i++) if (!kept[pcs[i]]) {
+        var deg = (pcs[i] - root + 12) % 12;
+        // la quinta si può togliere; fondamentale e tensioni solo se le note sono più di 4
+        if (kinds < 3 || deg === 3 || deg === 4 || deg === 10 || deg === 11) return -1;
+        if (kinds <= 4 && (deg !== 7 || !(all[(root + 3) % 12] || all[(root + 4) % 12]))) return -1;
+        cost += deg === 7 ? 3 : 5;
+      }
+    }
+    // tolte oltre il necessario: due note uguali su due corde contano poco
+    var extra = Math.max(0, Math.min(4, notes.length) - count), twins = 0;
+    notes.forEach(function (n, k) {
+      if (put[k] < 0 && notes.some(function (x, i) { return put[i] >= 0 && x.p === n.p; })) twins++;
+    });
+    return cost + Math.min(extra, twins) * 1.5 + Math.max(0, extra - twins) * 4;
   }
 
-  // Sceglie la corda di ogni unità; strings = righe disponibili {open, row}
-  // dove row è la riga originale (o -1 se aggiunta). null se è impossibile.
-  var BEAM = 160;
-  function refret(block, d, strings) {
-    var max = maxFret(block), units = block.units, groups = block.groups, ns = strings.length;
+  // Unità suonate sempre insieme ad altre note: le sole che si possono togliere
+  function inChords(block) {
+    var chord = block.units.map(function () { return true; });
+    block.groups.forEach(function (g) { if (g.notes.length < 2) chord[g.notes[0].unit.id] = false; });
+    return chord;
+  }
+  /* Sceglie la corda di ogni unità; strings = corde disponibili {open, row},
+     dove row è la riga originale (o -1 se aggiunta). o: { d: semitoni, max:
+     tasto più alto, soft, convert, up: unità alzate di un'altra
+     ottava (qui si aggiungono le note interne alzate con revoice), chord: unità
+     che si possono togliere }.
+     -> corda di ogni unità (-1: tolta da un accordo) o null se è impossibile.
+
+     La mano copre quattro tasti: lo stato tiene l'intervallo [a, b] di
+     posizioni ancora possibili e uno spostamento si paga solo quando serve. */
+  var BEAM = 100, UP = 10;
+  function refret(block, strings, o) {
+    var units = block.units, groups = block.groups, ns = strings.length, up = o.up || {};
     var own = block.rows.map(function (_, r) { for (var s = 0; s < ns; s++) if (strings[s].row === r) return s; return -1; });
-    var choices = units.map(function (u) {
+    var barAt = o.convert ? commonBars(block) : null;
+    function pitch(n) { return block.tuning.open[n.row] + n.fret + o.d + (up[n.unit.id] ? 12 : 0); }
+    function fits(u, more) { // corde possibili per un'unità (more: semitoni in più)
       var out = [];
       strings.forEach(function (st, s) {
         var ok = u.notes.every(function (n) {
-          var f = block.tuning.open[u.row] + n.fret + d - st.open;
-          return f >= 0 && f <= max;
+          var f = pitch(n) + more - st.open;
+          return f >= 0 && f <= o.max && (f || o.soft || !n.hot);
         });
-        if (ok && s !== own[u.row]) {
+        if (ok && o.convert) {
+          for (var c = u.start; c <= u.end; c++) if (barAt[c]) ok = false;
+        } else if (ok && s !== own[u.row]) {
           ok = u.start >= block.rows[st.row >= 0 ? st.row : 0].start && !block.fixed[st.row >= 0 ? st.row : 0].some(function (x) {
             return x.col >= u.start && x.col <= u.end && (st.row >= 0 || x.bar);
           });
@@ -344,125 +421,441 @@
         if (ok) out.push(s);
       });
       return out;
-    });
-    if (choices.some(function (c) { return !c.length; })) return null;
-    var blank = strings.map(function () { return -1; });
-    var states = [{ cost: 0, hand: -1, busy: blank, at: {}, prev: null, put: [] }];
+    }
+    var choices = units.map(function (u) { return fits(u, 0); }), chord = o.chord;
+    if (choices.some(function (c, i) { return !c.length && !(o.convert && chord[i]); })) return null;
+
+    // sull'ukulele i tasti dall'ottavo in su sono stretti e lontani
+    function reach(f) { return f * 0.05 + (o.max < 19 && f > 7 ? (f - 7) * 0.1 : 0) + (f > 12 ? 1.5 : 0); }
+    // Tutti i modi di suonare le note di un gruppo: [{ put, a, b, cost }]
+    function placements(notes) {
+      var out = [], single = notes.every(function (n) { return n.unit.notes.length === 1; }), limit = 4;
+      if (!o.convert) {
+        var of = notes.map(function (n) { return n.fret; }).filter(Boolean);
+        if (of.length) limit = Math.max(limit, Math.max.apply(null, of) - Math.min.apply(null, of));
+      }
+      var ps = notes.map(function (n) { return { p: pitch(n), src: block.tuning.open[n.row] + n.fret + o.d, up: up[n.unit.id] }; });
+      var top = Math.max.apply(null, ps.map(function (x) { return x.up ? 0 : x.p; }));
+      (function walk(k, taken, put, lo, hi, cost) {
+        if (hi && hi - lo > limit) return;
+        if (k === notes.length) {
+          if (put.indexOf(-1) !== -1) {
+            var c = dropCost(ps, put);
+            if (c < 0) return;
+            cost += c;
+          }
+          cost += Math.max(0, hi - lo - 3) * 2;
+          out.push({ put: put, a: hi ? Math.min(lo, Math.max(1, hi - 3)) : 0, b: hi ? lo : 0, cost: cost });
+          return;
+        }
+        choices[notes[k].unit.id].forEach(function (s) {
+          if (taken[s]) return;
+          var f = ps[k].p - strings[s].open, t = taken.slice();
+          t[s] = 1;
+          walk(k + 1, t, put.concat([s]), f ? Math.min(lo, f) : lo, Math.max(hi, f), cost + reach(f) +
+            (s === own[notes[k].row] ? 0 : (o.convert ? 0 : 0.7 + (strings[s].row < 0 ? 0.3 : 0)) +
+              // il Sol acuto è lontano dalle altre corde: per una nota sola solo se conviene
+              (notes.length === 1 && s > 0 && strings[s].open > strings[s - 1].open ? 0.35 : 0)) +
+            (ps[k].up && top && ps[k].p > top ? 2 : 0));
+        });
+        // nota interna di un accordo un'ottava più su: scritta come corda + UP
+        if (o.revoice && chord[notes[k].unit.id] && notes[k].unit.notes.length === 1 && !ps[k].up && ps[k].p + 12 < top) {
+          fits(notes[k].unit, 12).forEach(function (s) {
+            if (taken[s]) return;
+            var f = ps[k].p + 12 - strings[s].open, t = taken.slice();
+            t[s] = 1;
+            walk(k + 1, t, put.concat([s + UP]), f ? Math.min(lo, f) : lo, Math.max(hi, f), cost + reach(f) + 2);
+          });
+        }
+        if (o.convert && chord[notes[k].unit.id]) walk(k + 1, taken, put.concat([-1]), lo, hi, cost);
+      })(0, [], [], 99, 0, 0);
+      out.sort(function (x, y) { return x.cost - y.cost; });
+      return single ? out.slice(0, 60) : out;
+    }
+
+    var states = [{ cost: 0, a: 1, b: 24, busy: strings.map(function () { return -1; }), at: {}, prev: null, put: [] }];
     for (var g = 0; g < groups.length; g++) {
-      var notes = groups[g].notes, next = {}, G = groups[g + 1], limit = 4;
-      var of = notes.map(function (n) { return n.fret; }).filter(Boolean);
-      if (of.length) limit = Math.max(limit, Math.max.apply(null, of) - Math.min.apply(null, of));
+      var notes = groups[g].notes, next = {}, G = groups[g + 1], list = placements(notes);
       var from = G ? Math.min.apply(null, G.notes.map(function (n) { return n.unit.start; })) : 0;
-      states.forEach(function (st) {
-        (function walk(k, taken, put) {
-          if (k < notes.length) {
-            var u = notes[k].unit, was = st.at[u.id];
-            (was !== undefined ? [was] : choices[u.id]).forEach(function (s) {
-              if (taken[s]) return;
-              if (was === undefined && st.busy[s] >= u.start) return;
-              var t = taken.slice(); t[s] = 1;
-              walk(k + 1, t, put.concat([s]));
-            });
-            return;
-          }
-          var lo = 99, hi = 0, cost = st.cost;
-          notes.forEach(function (n, j) {
-            var f = block.tuning.open[n.row] + n.fret + d - strings[put[j]].open;
-            if (f > 0) { if (f < lo) lo = f; if (f > hi) hi = f; }
-            cost += f * 0.05 + (f > 12 ? 0.6 : 0) + (put[j] === own[n.row] ? 0 : 0.15) + (strings[put[j]].row < 0 ? 0.3 : 0);
-          });
-          var hand = st.hand;
-          if (hi) {
-            if (hi - lo > limit) return;
-            cost += Math.max(0, hi - lo - 3) * 2;
-            if (hand < 0) hand = lo;
-            else if (lo < hand) { cost += hand - lo + 0.5; hand = lo; }
-            else if (hi > hand + 3) { cost += hi - 3 - hand + 0.5; hand = hi - 3; }
-          }
-          var busy = st.busy.slice(), at = {}, key = hand + '';
-          notes.forEach(function (n, j) { busy[put[j]] = Math.max(busy[put[j]], n.unit.end); at[n.unit.id] = put[j]; });
-          Object.keys(st.at).forEach(function (id) { if (at[id] === undefined) at[id] = st.at[id]; });
-          Object.keys(at).forEach(function (id) {
-            var last = units[id].notes[units[id].notes.length - 1];
-            if (last.col <= groups[g].col || (notes.indexOf(last) !== -1)) delete at[id];
-            else key += ';' + id + '=' + at[id];
-          });
-          busy.forEach(function (b, s) { if (b < from) busy[s] = -1; key += ',' + busy[s]; });
-          if (!next[key] || next[key].cost > cost) next[key] = { cost: cost, hand: hand, busy: busy, at: at, prev: st, put: put };
-        })(0, [], []);
+      // dentro uno slide o una legatura la mano si sposta da sola
+      var glide = notes.every(function (n) { return n !== n.unit.notes[0]; }) ? 0.3 : 1;
+      var carry = {}; // unità che continuano dopo questo gruppo
+      units.forEach(function (u) {
+        var last = u.notes[u.notes.length - 1];
+        if (last.col > groups[g].col && notes.indexOf(last) === -1) carry[u.id] = 1;
       });
-      states = Object.keys(next).map(function (k) { return next[k]; }).sort(function (a, b) { return a.cost - b.cost; }).slice(0, BEAM);
+      for (var i = 0; i < states.length; i++) for (var j = 0; j < list.length; j++) {
+        var st = states[i], pl = list[j], ok = true, k, u;
+        for (k = 0; ok && k < notes.length; k++) {
+          u = notes[k].unit;
+          if (st.at[u.id] !== undefined) ok = st.at[u.id] === pl.put[k];
+          else if (pl.put[k] >= 0 && st.busy[pl.put[k] % UP] >= u.start) ok = false;
+        }
+        if (!ok) continue;
+        var a = st.a, b = st.b, cost = st.cost + pl.cost;
+        if (pl.b) {
+          if (pl.b < a) { cost += (a - pl.b + 0.5) * glide; a = pl.a; b = pl.b; }
+          else if (pl.a > b) { cost += (pl.a - b + 0.5) * glide; a = pl.a; b = pl.b; }
+          else { a = Math.max(a, pl.a); b = Math.min(b, pl.b); }
+        }
+        var busy = st.busy.slice(), at = {}, key = a + '-' + b, id;
+        for (k = 0; k < notes.length; k++) {
+          u = notes[k].unit;
+          if (pl.put[k] >= 0) busy[pl.put[k] % UP] = Math.max(busy[pl.put[k] % UP], u.end);
+          if (carry[u.id]) at[u.id] = pl.put[k];
+        }
+        for (id in st.at) if (carry[id] && at[id] === undefined) at[id] = st.at[id];
+        for (id in at) key += ';' + id + '=' + at[id];
+        for (k = 0; k < ns; k++) { if (busy[k] < from) busy[k] = -1; key += ',' + busy[k]; }
+        if (!next[key] || next[key].cost > cost) next[key] = { cost: cost, a: a, b: b, busy: busy, at: at, prev: st, put: pl.put };
+      }
+      states = Object.keys(next).map(function (k) { return next[k]; }).sort(function (x, y) { return x.cost - y.cost; }).slice(0, BEAM);
       if (!states.length) return null;
     }
-    var res = [], s = states[0], total = s.cost;
+    var res = [], s = states[0], total = s.cost, high = 0;
     for (g = groups.length - 1; g >= 0; g--, s = s.prev) {
-      groups[g].notes.forEach(function (n, j) { res[n.unit.id] = s.put[j]; });
+      groups[g].notes.forEach(function (n, j) {
+        res[n.unit.id] = s.put[j] % UP;
+        if (s.put[j] >= UP) up[n.unit.id] = 1;
+        if (s.put[j] >= 0) high = Math.max(high, pitch(n) - strings[s.put[j] % UP].open);
+      });
     }
     res.cost = total;
+    res.top = high;
+    res.high = high > (o.easy || 12);
     return res;
   }
 
   // Le corde del blocco, più (extend) quelle dell'ukulele che mancano
-  function stringSet(block, extend) {
-    var t = block.tuning, own = t.open.map(function (p, r) { return { open: p, row: r }; });
+  function stringSet(block, extend, lowG) {
+    var t = block.tuning, low = t.id === 'uke' && (t.lowG || lowG);
+    var own = t.open.map(function (p, r) { return { open: low && p === 67 ? 55 : p, row: r }; });
     if (!extend) return own;
-    return [69, 64, 60, t.lowG ? 55 : 67].map(function (p, k) {
+    return [69, 64, 60, low ? 55 : 67].map(function (p, k) {
       return k >= t.first && k < t.first + own.length ? own[k - t.first] : { open: p, row: -1, label: 'AECG'.charAt(k) };
     });
   }
 
   // -> { how: 'simple' | 'refret' | 'octave' | 'none', oct, strings, put }
-  function solve(block, n, canExtend) {
+  function solve(block, n, canExtend, lowG) {
     var none = { how: 'none', oct: 0 };
     if (block.unclear || block.harmonics) return none;
     var id = block.rows.map(function (_, r) { return { open: block.tuning ? block.tuning.open[r] : 0, row: r }; });
-    var put = simple(block, n);
-    if (put) return { how: 'simple', oct: 0, strings: id, put: put, d: n };
-    var sets = [];
+    var sets = [], max = maxFret(block);
     if (block.tuning) {
-      sets.push(stringSet(block, false));
-      if (block.tuning.extend) canExtend.forEach(function (ok) { if (ok) sets.push(stringSet(block, true)); });
+      sets.push(stringSet(block, false, lowG));
+      if (block.tuning.extend && canExtend) sets.push(stringSet(block, true, lowG));
     }
-    function attempt(d) {
+    function attempt(d, soft) {
+      var p = simple(block, d, soft), first = p && { strings: id, put: p, d: d, how: 'simple' };
+      // un'ottava più su, sulle stesse corde, può finire lontano: meglio altre
+      // corde se la mano resta molto più in basso
+      var top = first ? p.top : 0, far = d > 6 && top > 9 && top > maxFretUsed(block);
+      if (first && !p.high && !far) return first;
       for (var i = 0; i < sets.length; i++) {
-        var p = refret(block, d, sets[i]);
-        if (p) return { strings: sets[i], put: p, d: d, cost: p.cost };
+        var q = refret(block, sets[i], { d: d, soft: soft, max: max });
+        if (q && !(first && q.high) && !(far && !p.high && q.top > top - 5)) return { strings: sets[i], put: q, d: d, how: 'refret' };
       }
-      return null;
+      return first;
     }
-    var r = attempt(n);
-    if (r) { r.how = 'refret'; r.oct = 0; return r; }
-    // tutta la frase di un'ottava: la direzione che si suona meglio
-    var best = null;
-    [n < 0 ? 1 : -1, n < 0 ? -1 : 1].forEach(function (o) {
-      if (best) return;
-      var d = n + 12 * o, p = simple(block, d), q = attempt(d);
-      if (p && !(q && block.tuning)) q = { strings: id, put: p, d: d };
-      if (q) { q.how = 'octave'; q.oct = o; best = q; }
+    for (var soft = 0; soft < 2; soft++) {
+      var r = attempt(n, !!soft);
+      if (r) { r.oct = 0; return r; }
+      // tutta la frase di un'ottava: la direzione che si suona meglio
+      var o = n < 0 ? 1 : -1, x = attempt(n + 12 * o, !!soft), y = !x || x.put.high ? attempt(n - 12 * o, !!soft) : null;
+      r = x && !(y && !y.put.high) ? x : y;
+      if (r) { r.oct = r === x ? o : -o; r.how = 'octave'; return r; }
+    }
+    return none;
+  }
+
+  // ---------- Conversione da uno strumento all'altro ----------
+  var TARGET = { uke: { open: [69, 64, 60, 67], labels: 'AECG' }, guitar: { open: [64, 59, 55, 50, 45, 40], labels: 'eBGDAE' } };
+  var FEW = 0.3; // note alzate di un'altra ottava: al massimo tre su dieci
+  function targetStrings(to, lowG) {
+    return TARGET[to].open.map(function (p, k) {
+      return { open: to === 'uke' && k === 3 && lowG ? 55 : p, row: -1, label: TARGET[to].labels.charAt(k) };
     });
-    return best || none;
+  }
+  function sourceName(t) { return t.id === 'uke' ? 'ukulele' : t.open[0] % 12 === 9 && t.open.length > 3 ? 'guitalele' : 'chitarra'; }
+  // Un blocco dell'altro strumento, di cui si è sicuri
+  function foreign(b, to) {
+    var t = b.tuning;
+    return !!t && t.id !== 'bass' && t.id !== to && (t.id !== 'uke' || t.full || t.extend);
+  }
+  // Colonne con una battuta in almeno metà delle righe: colonna -> segno
+  function commonBars(block) {
+    var seen = {}, out = {};
+    block.fixed.forEach(function (row) {
+      row.forEach(function (x) { if (x.bar) { seen[x.col] = seen[x.col] || {}; seen[x.col][x.text] = (seen[x.col][x.text] || 0) + 1; } });
+    });
+    Object.keys(seen).forEach(function (c) {
+      var rows = block.rows.filter(function (r) { return r.start <= c && r.end > c; }).length, all = 0, best = '';
+      Object.keys(seen[c]).forEach(function (t) { all += seen[c][t]; if (!best || seen[c][t] > seen[c][best]) best = t; });
+      if (all * 2 >= rows && !(best === ' ' && all < rows)) out[c] = best;
+    });
+    return out;
+  }
+  // Quanto costa portare il blocco in un'altra ottava, senza diteggiarlo
+  function octaveCost(block, d, low) {
+    var bad = 0, raised = 0;
+    block.groups.forEach(function (g) {
+      var ps = g.notes.map(function (n) { return block.tuning.open[n.row] + n.fret + d; }), top = Math.max.apply(null, ps);
+      ps.forEach(function (p) {
+        if (p < low) raised += top >= low ? 0.3 : 1; // sotto un accordo: spesso è un raddoppio
+        if (p < low - 12 && top < low || p > 84) bad++; else if (p > 81) bad += 0.5;
+      });
+    });
+    return (bad * 3 + raised * (raised > FEW * block.notes.length ? 3 : 1.5)) / block.notes.length;
+  }
+  // L'ottava che va bene per più blocchi possibile della canzone
+  function songOctave(blocks, n, low) {
+    var best = 1, min = Infinity;
+    [0, 1, 2, -1].forEach(function (o) {
+      var c = sum(blocks.map(function (b) { return Math.min(3, octaveCost(b, n + 12 * o, low)); })) + 0.3 * Math.abs(o) * blocks.length;
+      if (c < min) { min = c; best = o; }
+    });
+    return best;
+  }
+
+  /* Stesse altezze (+ n) sull'altro strumento, tutto il blocco nella stessa
+     ottava. Verso l'ukulele le poche note che restano sotto la corda più bassa
+     salgono di un'altra ottava; dagli accordi si toglie ciò che non ci sta.
+     inline: tablatura in coda a un verso, con meno corde possibile.
+     -> soluzione come solve, con raised (note alzate) e dropped (note tolte) */
+  function convert(block, n, to, lowG, prefer, inline) {
+    var none = { how: 'none', oct: 0 };
+    if (block.unclear || block.harmonics) return none;
+    var all = targetStrings(to, lowG || block.tuning.lowG), sets = [all], octs = [0, -1, 1], ns = block.rows.length;
+    var low = Math.min.apply(null, all.map(function (s) { return s.open; }));
+    if (inline) for (var k = ns; k < all.length; k++) {
+      for (var s = 0; s + k <= all.length; s++) sets.splice(sets.length - 1, 0, all.slice(s, s + k));
+    }
+    if (to === 'uke') {
+      octs = [0, 1, 2, -1].sort(function (a, b) {
+        return octaveCost(block, n + 12 * a, low) + 0.3 * Math.abs(a) - octaveCost(block, n + 12 * b, low) - 0.3 * Math.abs(b);
+      });
+      octs = [prefer].concat(octs.filter(function (o) { return o !== prefer; }));
+    }
+    var many = block.notes.length, few = Math.max(FEW * many, Math.min(2, many / 3));
+    function attempt(oct, soft, revoice) {
+      var d = n + 12 * oct, up = {}, raised = 0;
+      block.units.forEach(function (u) {
+        if (!u.notes.some(function (x) { return block.tuning.open[u.row] + x.fret + d < low; })) return;
+        up[u.id] = 1;
+        if (!chord[u.id]) raised += u.notes.length;
+      });
+      if (raised > (to === 'uke' ? few : 0)) return null;
+      var best = null;
+      for (var q = 0; q < sets.length; q++) {
+        if (best && sets[q].length !== best.strings.length) break;
+        var more = {}, put;
+        for (var id in up) more[id] = 1;
+        put = refret(block, sets[q], { d: d, max: MAXFRET[to], soft: soft, revoice: revoice, convert: true, up: more, chord: chord, easy: to === 'uke' ? 12 : 15 });
+        if (put && !(put.high && sets[q].length < all.length) && (!best || put.cost < best.put.cost)) best = { strings: sets[q], put: put, up: more };
+      }
+      if (!best) return null;
+      best.how = 'convert'; best.oct = oct; best.d = d; best.to = to;
+      best.dropped = block.notes.filter(function (x) { return best.put[x.unit.id] < 0; }).length;
+      best.raised = block.notes.filter(function (x) { return best.up[x.unit.id] && best.put[x.unit.id] >= 0; }).length;
+      return best.raised > few ? null : best;
+    }
+    var chord = inChords(block);
+    var high = null; // oltre il tasto 12 solo se non c'è altro modo
+    for (var pass = 0; pass < 3; pass++) for (var i = 0; i < octs.length; i++) {
+      var sol = attempt(octs[i], pass > 1, pass > 0);
+      if (sol && !sol.put.high) return sol;
+      high = high || sol;
+    }
+    if (high) return high;
+    return none;
+  }
+  function convertNotice(block, sol) {
+    var o = sol.oct, r = sol.raised;
+    return '▸ convertita da ' + sourceName(block.tuning) +
+      (o ? ', ' + (Math.abs(o) > 1 ? 'due ottave' : 'un\'ottava') + (o > 0 ? ' sopra' : ' sotto') : '') +
+      (r ? ', ' + (r > 1 ? r + ' note alzate' : '1 nota alzata') + ' di un\'' + (o > 0 ? 'altra ottava' : 'ottava') : '') +
+      (sol.dropped ? ', accordi semplificati' : '');
+  }
+
+  // ---------- Stesso passaggio scritto per tutti e due gli strumenti ----------
+  // Titolo sopra il blocco: "UKE:", "(gtr)", "Uke intro:" -> 'uke' | 'guitar' | ''
+  var IS_UKE = /\b(?:uke|uku|ukulele)\b/i, IS_GUITAR = /\b(?:guitar|gtr|guit|chitarra)\b/i;
+  function titles(lines, blocks) {
+    var tab = {}, now = '', used = false, at = {};
+    blocks.forEach(function (b) { b.rows.forEach(function (r) { tab[r.line] = 1; }); });
+    lines.forEach(function (l, i) {
+      if (tab[i]) { at[i] = now; used = true; return; }
+      if (!l.trim()) return;
+      // il titolo vale per le tablature che seguono, fino al prossimo testo
+      if (used) { now = ''; used = false; }
+      var u = IS_UKE.test(l), g = IS_GUITAR.test(l);
+      if (i > 0 && u !== g && l.trim().split(/\s+/).length <= 4) now = u ? 'uke' : 'guitar';
+    });
+    return at;
+  }
+  // Passaggio -> [{ m: note del gruppo (12 bit), top }]
+  function passage(b) {
+    return b.groups.map(function (g) {
+      var m = 0, hi = -1;
+      g.notes.forEach(function (n) { var p = b.tuning.open[n.row] + n.fret; m |= 1 << (p % 12); if (p > hi) hi = p; });
+      return { m: m, top: hi % 12 };
+    });
+  }
+  function noRepeats(p) { return p.filter(function (x, i) { return !i || p[i - 1].m !== x.m; }); }
+  function bits(m) { var c = 0; for (; m; m &= m - 1) c++; return c; }
+  // Quanta parte di a si ritrova in un tratto di b, in una tonalità qualsiasi
+  // (0..1); strict: conta solo la nota più alta di ogni gruppo
+  function likeness(a, b, strict) {
+    var best = 0;
+    for (var k = 0; k < 12; k++) {
+      var row = [], i, j;
+      for (j = 0; j <= b.length; j++) row[j] = 0;
+      for (i = 1; i <= a.length; i++) {
+        var m = ((a[i - 1].m << k) | (a[i - 1].m >> (12 - k))) & 4095, top = (a[i - 1].top + k) % 12, now = [i];
+        for (j = 1; j <= b.length; j++) {
+          var x = b[j - 1], same = x.top === top || (!strict && 2 * bits(m & x.m) >= bits(m | x.m));
+          now[j] = Math.min(row[j - 1] + (same ? 0 : 1), row[j] + 1, now[j - 1] + 1);
+        }
+        row = now;
+      }
+      best = Math.max(best, 1 - Math.min.apply(null, row) / a.length);
+    }
+    return best;
+  }
+  // Segna b.twin sui blocchi da non convertire: lo stesso passaggio c'è già per
+  // lo strumento scelto. Con i titoli ("GUITAR:" ... "UKE:") basta meno.
+  function markTwins(an, to) {
+    var at = titles(an.lines, an.blocks), all = [], titled = [];
+    function title(b) { return at[b.rows[0].line] || ''; }
+    an.blocks.forEach(function (b) {
+      if (!b.tuning || b.tuning.id !== to) return;
+      var p = passage(b);
+      all = all.concat(p);
+      if (title(b) === to) titled = titled.concat(p);
+    });
+    if (!all.length) return;
+    var other = to === 'uke' ? 'guitar' : 'uke';
+    an.blocks.forEach(function (b) {
+      if (!foreign(b, to)) return;
+      var p = passage(b), q = noRepeats(p);
+      b.like = q.length > 1 ? likeness(q, noRepeats(all)) : 0;
+      // le frasi corte si assomigliano per caso: devono coincidere nota per nota
+      b.twin = b.like >= 0.65 && (q.length >= 8 || (p.length > 2 && likeness(p, all, true) >= 0.85));
+      if (!b.twin && title(b) === other && titled.length) b.twin = likeness(q, noRepeats(titled)) >= 0.5;
+    });
+    // righe di uno stesso passaggio: se una c'è già, anche quelle attaccate
+    function follow(b, a) {
+      if (!a || !a.twin || b.twin || !(b.like >= 0.5)) return;
+      var from = Math.min(a.rows[0].line, b.rows[0].line) + a.rows.length, to = Math.max(a.rows[0].line, b.rows[0].line);
+      if (a.tuning.id === b.tuning.id && !/[a-z]{2}/i.test(an.lines.slice(from, to).join(''))) b.twin = true;
+    }
+    an.blocks.forEach(function (b, i) { follow(b, an.blocks[i - 1]); });
+    for (var i = an.blocks.length - 2; i >= 0; i--) follow(an.blocks[i], an.blocks[i + 1]);
   }
 
   // ---------- Riscrittura ----------
   function rep(ch, n) { return n > 0 ? new Array(n + 1).join(ch) : ''; }
 
-  // Righe nuove del blocco e colonne allargate: ins = [[colonna, quante], ...]
-  function draw(block, sol) {
-    var S = Infinity, E = 0;
-    block.rows.forEach(function (r) { S = Math.min(S, r.start); E = Math.max(E, r.end); });
+  // Corde del blocco riscritto, con i segni al loro posto:
+  // [{ src: riga da cui prende etichetta e posizione, label, row, items, end }]
+  function sameRows(block, sol) {
     var row0 = block.rows[0];
-    var out = sol.strings.map(function (st) {
+    return sol.strings.map(function (st) {
       var src = st.row >= 0 ? block.rows[st.row] : row0;
       var items = block.fixed[st.row >= 0 ? st.row : 0].filter(function (x) { return st.row >= 0 || x.bar; })
         .map(function (x) { return { col: x.col, text: x.text, bar: x.bar }; });
       return { src: src, label: st.row >= 0 ? src.label : (row0.label === row0.label.toLowerCase() ? st.label.toLowerCase() : st.label),
         row: st.row, items: items, end: src.end };
     });
+  }
+  /* Conversione: le corde nuove prendono il posto di quelle vecchie (hosts =
+     righe originali usate, in ordine; le altre si aggiungono sotto). Battute e
+     ripetizioni passano su tutte le corde, x e altri segni sulla corda libera
+     più vicina. null se una scritta dentro il rigo non trova posto. */
+  function convertedRows(block, sol, hosts) {
+    var S = Infinity, E = 0, ns = block.rows.length, nt = sol.strings.length;
+    block.rows.forEach(function (r) { S = Math.min(S, r.start); E = Math.max(E, r.end); });
+    var labels = block.rows.map(function (r) { return r.label; }).join(''), lower = !!labels && labels === labels.toLowerCase();
+    var sep = block.rows[0].sep, lab = labels ? 0 : 1; // senza etichette: una colonna in più
+    var out = sol.strings.map(function (st, k) {
+      return { src: { at: lab ? S : S - sep.length - 1, start: S, end: E, sep: sep }, row: k < hosts.length ? hosts[k] : -1,
+        label: lower ? st.label.toLowerCase() : st.label, items: [], end: E };
+    });
+    var taken = out.map(function () { return {}; }), bars = commonBars(block), c;
     block.units.forEach(function (u) {
-      var s = sol.put[u.id], open = sol.strings[s].open, base = block.tuning ? block.tuning.open[u.row] : 0;
+      var s = sol.put[u.id];
+      if (s >= 0) for (var i = u.start; i <= u.end; i++) taken[s][i] = 1;
+    });
+    function add(s, col, text, bar) {
+      out[s].items.push({ col: col, text: text, bar: bar });
+      taken[s][col] = 1;
+    }
+    // "A+--", "I--": nella riga nuova l'inizio è sempre |, così va anche a capo
+    if (/[+!I]/.test(bars[S])) bars[S] = '|';
+    for (c in bars) if (bars[c] === 'I') bars[c] = '|';
+    for (c in bars) for (var s = 0; s < nt; s++) add(s, Number(c), bars[c], true);
+    // corda preferita per un segno della riga r: quella della nota più vicina della stessa riga
+    function wish(r, col, word) {
+      var near = null;
+      if (word && hosts.indexOf(r) !== -1) return hosts.indexOf(r);
+      block.units.forEach(function (u) {
+        if (u.row === r && sol.put[u.id] >= 0 && (!near || Math.abs(u.start - col) < Math.abs(near.start - col))) near = u;
+      });
+      return near ? sol.put[near.id] : Math.max(0, Math.min(nt - 1, r - Math.round((ns - nt) / 2)));
+    }
+    function place(r, col, text, bar, word) {
+      var w = wish(r, col, word), order = out.map(function (_, k) { return k; }).sort(function (a, b) { return Math.abs(a - w) - Math.abs(b - w) || a - b; });
+      for (var i = 0; i < order.length; i++) {
+        var free = true;
+        for (var j = 0; j < text.length; j++) if (taken[order[i]][col + j]) free = false;
+        if (!free) continue;
+        for (j = 0; j < text.length; j++) add(order[i], col + j, text.charAt(j), bar);
+        return true;
+      }
+      return false;
+    }
+    var mute = {}, lost = false;
+    block.fixed.forEach(function (row, r) {
+      var run = null;
+      function flush() { if (run && !place(r, run.col, run.text, false, run.text.length > 1)) lost = true; run = null; }
+      row.forEach(function (x) {
+        if (run && x.col !== run.col + run.text.length) flush();
+        if (x.text === '\u00ad') return; // trattino "invisibile": torna un trattino
+        if (x.bar) {
+          flush();
+          if (!bars[x.col] && /\S/.test(x.text)) place(r, x.col, x.text, true);
+        } else if (/x/i.test(x.text) && !run && !row.some(function (y) { return y.col === x.col + 1 && !y.bar && !/x/i.test(y.text); })) {
+          (mute[x.col] = mute[x.col] || []).push([r, x.text]);
+        } else if (run) run.text += x.text;
+        else run = { col: x.col, text: x.text };
+      });
+      flush();
+    });
+    if (lost) return null;
+    // corde mute: tante quante prima, finché ci stanno
+    Object.keys(mute).forEach(function (c) {
+      var m = mute[c], many = m.length === ns ? nt : Math.min(nt, m.length);
+      for (var i = 0; i < many; i++) place(m[Math.min(i, m.length - 1)][0], Number(c), m[0][1], false);
+    });
+    out.lab = lab;
+    return out;
+  }
+
+  // Righe nuove del blocco e colonne allargate: ins = [[colonna, quante], ...]
+  function draw(block, sol, hosts) {
+    var S = Infinity, E = 0;
+    block.rows.forEach(function (r) { S = Math.min(S, r.start); E = Math.max(E, r.end); });
+    var out = sol.to ? convertedRows(block, sol, hosts) : sameRows(block, sol);
+    if (!out) return null;
+    var lab = out.lab || 0;
+    block.units.forEach(function (u) {
+      var s = sol.put[u.id];
+      if (s < 0) return; // tolta da un accordo
+      var open = sol.strings[s].open, base = block.tuning ? block.tuning.open[u.row] : 0;
       u.syms.forEach(function (x) { out[s].items.push({ col: x.col, text: x.text, unit: u }); });
       u.notes.forEach(function (n) {
-        var f = (block.tuning ? base - open : 0) + n.fret + sol.d;
+        var f = (block.tuning ? base - open : 0) + n.fret + sol.d + (sol.up && sol.up[u.id] ? 12 : 0);
         out[s].items.push({ col: n.col, text: String(f), note: n, unit: u });
         n.out = { s: s, fret: f };
       });
@@ -471,19 +864,22 @@
     // segno che segue (10h12 -> -9h11)
     block.groups.forEach(function (g) {
       var c = g.notes[0].col;
-      var all = g.notes.every(function (n) { return n.col === c && n.w === 2 && n.out.fret < 10; });
+      var kept = g.notes.filter(function (n) { return n.out; });
+      var all = kept.length && g.notes.every(function (n) { return n.col === c && n.w === 2 && (!n.out || n.out.fret < 10); });
       if (!all) return;
       var after = false, before = false;
-      g.notes.forEach(function (n) {
+      kept.forEach(function (n) {
         out[n.out.s].items.forEach(function (x) { if (x.col === c + 2 && !x.bar) after = true; if (x.col === c - 1 && !x.bar) before = true; });
       });
-      if (after && !before) g.notes.forEach(function (n) { out[n.out.s].items.forEach(function (x) { if (x.note === n) x.col++; }); });
+      if (after && !before) kept.forEach(function (n) { out[n.out.s].items.forEach(function (x) { if (x.note === n) x.col++; }); });
     });
     // le corde aggiunte in fondo (o in cima) e rimaste vuote non servono
     function idle(o) { return o.row < 0 && !o.items.some(function (x) { return x.unit; }); }
-    while (idle(out[out.length - 1])) out.pop();
     var skip = 0;
-    while (idle(out[0])) { out.shift(); skip++; }
+    if (!sol.to) {
+      while (idle(out[out.length - 1])) out.pop();
+      while (idle(out[0])) { out.shift(); skip++; }
+    }
     if (skip) block.notes.forEach(function (n) { n.out.s -= skip; });
     // una corda più corta delle altre si allunga se riceve note oltre la fine
     out.forEach(function (o) {
@@ -512,8 +908,9 @@
       });
       return { row: o.row, label: o.label, src: o.src, body: a.join(''), longer: o.end - o.src.end };
     });
-    return { rows: rows, ins: ins, grow: sum(ins.map(function (x) { return x[1]; })) };
+    return { rows: rows, ins: ins, lab: lab, grow: sum(ins.map(function (x) { return x[1]; })) };
   }
+  function pad(s, n) { return s.length > n ? s.slice(0, n) : s + rep(' ', n - s.length); }
   // Due segni vicini di note diverse: serve un trattino in mezzo?
   function needGap(p, x) {
     if (p.bar || x.bar || !p.text || !x.text) return false;
@@ -548,15 +945,19 @@
     });
   }
 
-  /* Traspone le tablature di un testo.
+  /* Traspone le tablature di un testo e, con opts.to, le converte.
      pieces(riga, spans) (facoltativa): traspone gli accordi scritti sulla stessa
      riga di una tablatura e restituisce i pezzi di riga fuori dalle corde.
+     opts: { to: 'uke' | 'guitar' (facoltativo), lowG: ukulele con il Sol basso }
      -> { text, spans: riga -> [[da, a], ...] (corde, da non toccare),
           done: riga -> true (accordi già trasposti), blocks } */
-  function transpose(text, n, pieces) {
-    if (!n) return { text: text, spans: {}, done: {}, blocks: [] };
+  function transpose(text, n, pieces, opts) {
+    var to = opts && opts.to, lowG = !!(opts && opts.lowG), same = { text: text, spans: {}, done: {}, blocks: [] };
+    if (!n && !to) return same;
     var an = analyze(text), lines = an.lines, raw = text.split('\n'), blocks = an.blocks;
-    if (!blocks.length) return { text: text, spans: {}, done: {}, blocks: [] };
+    var away = to ? convertible(an, to) : [];
+    if (!blocks.length || (!n && !away.length)) return same;
+    away.forEach(function (b) { b.away = true; });
     var N = lines.length, segs = lines.map(function () { return []; }), out = raw.slice(), i;
     blocks.forEach(function (b) { b.rows.forEach(function (r, k) { segs[r.line].push({ b: b, k: k, r: r }); }); });
     segs.forEach(function (s) { s.sort(function (a, b) { return a.r.at - b.r.at; }); });
@@ -567,23 +968,60 @@
     }
     var kinds = lines.map(function (l, k) { return segs[k].length ? 'tab' : Reflow.classify(l); });
 
+    var low = to === 'uke' ? Math.min.apply(null, targetStrings(to, lowG).map(function (x) { return x.open; })) : 0;
+    var octave = to === 'uke' && away.length ? songOctave(away, n, low) : 0, known = {};
+    // blocchi uguali (un riff ripetuto) si diteggiano una volta sola
+    function once(b, kind, make) {
+      var key = kind + JSON.stringify([b.tuning, b.harmonics, b.rows.map(function (r) { return [r.label, r.sep, r.start - b.rows[0].start, r.body]; })]);
+      return known[key] || (known[key] = make());
+    }
+    // righe originali che ospitano le nt corde nuove: prima quelle con altro scritto accanto
+    function hostRows(b, nt) {
+      var busy = [], free = [];
+      b.rows.forEach(function (r, k) { (outside(r.line).trim() || segs[r.line].length > 1 ? busy : free).push(k); });
+      return busy.concat(free).slice(0, nt).sort(function (x, y) { return x - y; });
+    }
     blocks.forEach(function (b) {
-      var first = b.rows[0].line, last = b.rows[b.rows.length - 1].line;
+      b.first = b.rows[0].line; b.last = b.rows[b.rows.length - 1].line;
+      b.gone = [];
+      if (b.away) {
+        var inline = b.rows.length < 4 && b.rows.some(function (r) { return /[^\W\dx_]/i.test(outside(r.line)); });
+        b.conv = once(b, to + inline, function () { return convert(b, n, to, lowG, octave, inline); });
+        if (b.conv.how !== 'none') {
+          var hosts = hostRows(b, b.conv.strings.length);
+          b.sol = b.conv;
+          b.draw = draw(b, b.sol, hosts);
+          if (b.draw) { b.gone = b.rows.filter(function (_, k) { return hosts.indexOf(k) === -1; }); return; }
+        }
+        b.conv = { how: 'none' };
+      }
+      if (!n) { b.sol = { how: 'same', oct: 0 }; return; }
       // una riga nuova in alto (o in mezzo) non deve separare accordi e parole
       var alone = b.rows.every(function (r) { return segs[r.line].length === 1 && !lines[r.line].slice(0, r.at).trim(); });
       var below = b.rows.every(function (r) { return segs[r.line].length === 1; });
-      var top = b.tuning && b.tuning.id === 'uke' && b.tuning.first === 0;
-      b.sol = solve(b, n, [alone || (below && top)]);
-      b.first = first; b.last = last;
+      var top = b.tuning && b.tuning.id === 'uke' && b.tuning.first === 0, extend = alone || (below && top);
+      b.sol = once(b, 'n' + extend, function () { return solve(b, n, extend, lowG); });
       if (b.sol.how !== 'none') b.draw = draw(b, b.sol);
     });
 
+    // più corde di prima, e sotto continua il blocco accanto: le corde in più
+    // vanno su quelle righe, se lì c'è posto
+    function guestLines(b) {
+      var out = [], need = b.sol.strings.length - b.rows.length;
+      for (var l = b.last + 1; out.length < need && l < N && segs[l].length; l++) {
+        if (lines[l].slice(Math.max(0, b.rows[0].at - 1), b.rows[0].end + 1).trim()) return [];
+        // tutto ciò che viene prima sulla riga deve essere già composto
+        if (segs[l].some(function (x, k) { return x.r.at < b.rows[0].at && k >= used[l]; })) return [];
+        out.push(l);
+      }
+      return out;
+    }
     // righe con le corde: si ricompongono da sinistra a destra
     var acc = {}, pre = {}, used = {}, spans = {}, done = {}, left = {}, extra = {}, insAt = {};
     segs.forEach(function (s, l) {
       if (!s.length) return;
       var sp = s.map(function (x) { return [x.r.at, x.r.end]; });
-      var p = pieces && /[A-Za-z]/.test(outside(l)) ? pieces(lines[l], sp) : null;
+      var p = n && pieces && /[A-Za-z]/.test(outside(l)) ? pieces(lines[l], sp) : null;
       if (p) done[l] = true;
       if (!p) {
         p = []; var last = 0;
@@ -598,35 +1036,67 @@
       b.rows.forEach(function (r) {
         var t = acc[r.line] + pre[r.line][used[r.line]], min = t.replace(/\s+$/, '').length;
         if (min && /\s$/.test(t)) min++;
+        if (min && b.draw && b.draw.lab && !/\s$/.test(t)) min++; // l'etichetta nuova non si attacca alla parola prima
         shift = Math.max(shift, min - r.at);
       });
+      var guests = b.sol.to ? guestLines(b) : [];
+      guests.forEach(function (l) {
+        var full = (acc[l] + pre[l][used[l]]).replace(/\s+$/, '').length;
+        shift = Math.max(shift, full ? full + 1 - b.rows[0].at : 0);
+      });
       if (shift) (insAt[b.first] = insAt[b.first] || []).push([b.rows[0].at, shift - left[b.first]]);
+      if (b.draw && b.draw.lab) (insAt[b.first] = insAt[b.first] || []).push([b.rows[0].at, 1]);
       var rows = b.draw ? b.draw.rows : b.rows.map(function (r, k) { return { row: k, label: r.label, src: r, body: r.body }; });
       var above = 'top' + b.first; // dopo quale riga originale inserire le corde aggiunte
       rows.forEach(function (o) {
         var at = o.src.at + shift;
         var s = o.label + o.src.sep + o.body;
-        if (o.row < 0) {
-          (extra[above] = extra[above] || []).push(rep(' ', at) + s);
-          o.extra = [above, extra[above].length - 1];
-          o.at = at;
+        o.at = at;
+        if (o.row < 0 && guests.length) { // accanto alle corde di un altro blocco
+          o.line = guests.shift();
+          acc[o.line] = pad((acc[o.line] + pre[o.line][used[o.line]]).replace(/\s+$/, ''), at) + s;
+          pre[o.line][used[o.line]] = '';
+          spans[o.line].push([at, acc[o.line].length]);
+          left[o.line] = Math.max(left[o.line], acc[o.line].length - o.src.end);
           return;
         }
-        var l = o.src.line, t = acc[l] + pre[l][used[l]];
+        if (o.row < 0) {
+          var list = extra[above] = extra[above] || [], k = 0;
+          // due blocchi affiancati: le corde aggiunte stanno sulle stesse righe
+          while (k < list.length && (!b.sol.to || list[k].text.length >= at)) k++;
+          if (k === list.length) list.push({ text: '', spans: [] });
+          list[k].text = pad(list[k].text, at) + s;
+          list[k].spans.push([at, list[k].text.length]);
+          o.extra = [above, k];
+          return;
+        }
+        var l = b.rows[o.row].line, t = acc[l] + pre[l][used[l]];
         above = l;
-        t = (t.length > at ? t.slice(0, at) : t + rep(' ', at - t.length)) + s;
+        t = pad(t, at) + s;
         spans[l].push([at, t.length]);
         acc[l] = t;
         used[l]++;
-        o.at = at;
-        left[l] = t.length - o.src.end;
+        left[l] = t.length - b.rows[o.row].end;
+      });
+      // corde di troppo: al loro posto spazi, se sulla riga c'è altro
+      b.gone.forEach(function (r) {
+        var grow = shift + b.draw.lab + b.draw.grow;
+        acc[r.line] = pad(acc[r.line] + pre[r.line][used[r.line]], r.end + grow);
+        used[r.line]++;
+        left[r.line] = grow;
       });
       if (b.draw && b.draw.ins.length) insAt[b.first] = (insAt[b.first] || []).concat(b.draw.ins);
-      b.shift = shift;
+      b.shift = shift + (b.draw ? b.draw.lab : 0);
+    });
+    var removed = {};
+    segs.forEach(function (s, l) {
+      removed[l] = s.length > 0 && !(acc[l] + pre[l][used[l]]).trim();
     });
     Object.keys(acc).forEach(function (l) {
       var t = acc[l] + pre[l][used[l]];
-      out[l] = t + (/\r$/.test(raw[l]) ? '\r' : '');
+      // riga rimasta com'era: anche le sue tabulazioni restano
+      if (!n && segs[l].every(function (x) { return !x.b.sol.to && !x.b.shift; }) && !segs[l].some(function (x) { return x.b.gone.length; }) && t === lines[l]) { delete spans[l]; return; }
+      out[l] = (removed[l] || segs[l].some(function (x) { return x.b.gone.length; }) ? t.replace(/\s+$/, '') : t) + (/\r$/.test(raw[l]) ? '\r' : '');
       acc[l] = out[l];
     });
 
@@ -657,27 +1127,30 @@
           set.forEach(function (x, k) { moved[x] = 1; if (w[k] !== lines[x]) out[x] = w[k]; });
         });
       });
-      var how = b.sol.how;
-      if (how === 'none' || how === 'octave') {
-        var at = b.first;
-        // mai in mezzo a un altro blocco che sta sulle stesse righe
-        blocks.forEach(function (o) { if (o.first < at && o.last >= at) at = o.first; });
-        while (at > 0 && !segs[at - 1].length && lines[at - 1].trim() && marks(at - 1)) at--;
-        var msg = how === 'none' ? NOTE_NO : b.sol.oct > 0 ? NOTE_UP : NOTE_DOWN;
-        if (!notice[at]) notice[at] = [];
-        if (notice[at].indexOf(msg) === -1) notice[at].push(msg);
-      }
+      var how = b.sol.how, msgs = [];
+      if (how === 'convert') msgs.push(convertNotice(b, b.sol));
+      else if (b.away) msgs.push('⚠ tab per ' + sourceName(b.tuning) + ', non convertita');
+      if (how === 'none') msgs.push(NOTE_NO);
+      if (how === 'octave') msgs.push(b.sol.oct > 0 ? NOTE_UP : NOTE_DOWN);
+      if (!msgs.length) return;
+      var at = b.first;
+      // mai in mezzo a un altro blocco che sta sulle stesse righe
+      blocks.forEach(function (o) { if (o.first < at && o.last >= at) at = o.first; });
+      while (at > 0 && !segs[at - 1].length && lines[at - 1].trim() && marks(at - 1)) at--;
+      if (!notice[at]) notice[at] = [];
+      msgs.forEach(function (msg) { if (notice[at].indexOf(msg) === -1) notice[at].push(msg); });
     });
 
     // montaggio: avvisi, corde aggiunte, righe
     var res = [], rs = {}, rd = {}, where = {}, exAt = {};
     function addExtra(l) {
-      (extra[l] || []).forEach(function (t, k) { exAt[l + '/' + k] = res.length; rs[res.length] = [[t.search(/\S/), t.length]]; res.push(t); });
+      (extra[l] || []).forEach(function (t, k) { exAt[l + '/' + k] = res.length; rs[res.length] = t.spans; res.push(t.text); });
     }
     for (i = 0; i < N; i++) {
       (notice[i] || []).forEach(function (t) { res.push(t); });
       addExtra('top' + i);
       where[i] = res.length;
+      if (removed[i]) { addExtra(i); continue; }
       if (spans[i]) rs[res.length] = spans[i];
       if (done[i]) rd[res.length] = true;
       res.push(out[i]);
@@ -687,14 +1160,28 @@
       text: res.join('\n'), spans: rs, done: rd,
       blocks: blocks.map(function (b) {
         return { how: b.sol.how, oct: b.sol.oct, line: b.first, rows: b.rows, tuning: b.tuning, notes: b.notes, unclear: b.unclear, harmonics: b.harmonics,
-          units: b.units, shift: b.shift,
+          units: b.units, groups: b.groups, shift: b.shift, twin: !!b.twin, away: !!b.away, to: b.sol.to,
+          raised: b.sol.raised || 0, dropped: b.sol.dropped || 0, up: b.sol.up || {},
+          lines: b.rows.map(function (r) { return where[r.line]; }),
           // righe nuove: riga del testo prodotto, etichetta, colonna del corpo
           out: (b.draw ? b.draw.rows : []).map(function (o) {
-            return { line: o.extra ? exAt[o.extra[0] + '/' + o.extra[1]] : where[o.src.line], row: o.row, label: o.label, body: o.body, start: o.src.start + b.shift, longer: o.longer };
+            return { line: o.extra ? exAt[o.extra[0] + '/' + o.extra[1]] : where[o.line !== undefined ? o.line : b.rows[o.row].line], row: o.row, label: o.label, body: o.body, start: o.src.start + b.shift, longer: o.longer };
           }) };
       })
     };
   }
 
-  root.Tabs = { transpose: transpose, analyze: analyze, hasTabs: hasTabs, isNotice: function (l) { return NOTICE.test(l); } };
+  // Blocchi da convertire per lo strumento scelto (senza quelli già scritti)
+  function convertible(an, to) {
+    if (!an.blocks.some(function (b) { return foreign(b, to); })) return [];
+    markTwins(an, to);
+    return an.blocks.filter(function (b) { return foreign(b, to) && !b.twin; });
+  }
+  // Strumento per cui è scritta la parte da convertire ('' se non ce n'è)
+  function writtenFor(text, to) {
+    var list = convertible(analyze(text), to);
+    return list.length ? sourceName(list[0].tuning) : '';
+  }
+
+  root.Tabs = { transpose: transpose, analyze: analyze, hasTabs: hasTabs, writtenFor: writtenFor, isNotice: function (l) { return NOTICE.test(l); } };
 })(typeof window !== 'undefined' ? window : module.exports);
